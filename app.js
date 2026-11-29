@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.7';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -345,7 +345,7 @@ const wake = {
   // 정확한 한국어 모델(워커)을 불러옴
   loadKo() {
     return new Promise((resolve, reject) => {
-      const w = new Worker('sherpa/kws-worker.js');
+      const w = new Worker('sherpa/kws-worker.js?v=' + APP_VERSION);
       const to = setTimeout(() => { w.terminate(); reject(new Error('모델 불러오기 시간 초과')); }, 240000);
       w.onerror = (e) => { clearTimeout(to); w.terminate(); reject(new Error('인식기를 시작하지 못했어요: ' + (e.message || '알 수 없음'))); };
       w.onmessage = (e) => {

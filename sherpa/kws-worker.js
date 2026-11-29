@@ -10,9 +10,13 @@ const st = { recv: 0, fed: 0, ms: 0, drop: 0, peak: 0, texts: 0, last: '' }; let
 const queue = [];
 
 // 소리 크기 문: 조용할 때는 인식을 쉬어서 태블릿 부담을 줄임
-const PRE = 16000 * 0.5;          // 말 시작 전 0.5초도 함께 넣음
-const HANG = 16000 * 1.5;         // 소리가 작아진 뒤 1.5초는 계속 듣기
-let pre = [], preLen = 0, active = false, quiet = 0, floor = 0.003, lastText = '';
+// 느린 태블릿을 위해: 말이 시작된 뒤 앞부분(MAXSEG)만 받아 적고, 그 뒤는 말이 끝날 때까지 쉼.
+// 호출어는 보통 말의 맨 앞에 오므로 이렇게 해도 호출어는 들을 수 있음.
+const PRE = 16000 * 0.3;          // 말 시작 전 0.3초도 함께 넣음
+const HANG = 16000 * 0.6;         // 소리가 작아진 뒤 0.6초가 지나면 말이 끝난 것으로 봄
+const MAXSEG = 16000 * 2.2;       // 한 번에 받아 적는 최대 길이
+const STALE = 1200;               // 이보다 오래 밀린 소리는 새 말의 시작으로 쓰지 않음 (ms)
+let pre = [], preLen = 0, state = 'idle', quiet = 0, segLen = 0, floor = 0.003, lastText = '';
 
 function post(o) { postMessage(o); }
 
@@ -53,45 +57,56 @@ function feed(pcm) {
   while (rec.isReady(stream)) rec.decode(stream);
   st.fed += pcm.length; st.ms += performance.now() - t0;
   const text = (rec.getResult(stream).text || '').trim();
-  const end = rec.isEndpoint(stream);
-  if (text && (text !== lastText || end)) { post({ type: 'text', text, final: end }); st.texts++; st.last = text; }
+  if (text && text !== lastText) { post({ type: 'text', text, final: false }); st.texts++; st.last = text; }
   lastText = text;
-  if (end) { rec.reset(stream); lastText = ''; }
 }
 
 function finish() {
-  // 말이 끝났을 때: 남은 소리를 마저 처리하고 새로 시작
+  // 말이 끝났거나 앞부분을 다 받아 적었을 때: 끝소리를 마저 처리하고 새로 시작
+  feed(new Float32Array(4800));
   if (lastText) post({ type: 'text', text: lastText, final: true });
   rec.reset(stream); lastText = '';
 }
 
-function onAudio(pcm) {
-  if (!rec) return;
+function level(pcm) {
   let s = 0; for (let i = 0; i < pcm.length; i++) s += pcm[i] * pcm[i];
   const rms = Math.sqrt(s / pcm.length);
+  if (rms > st.peak) st.peak = rms;
   // 배경 소음 수준을 천천히 따라감
   floor = rms < floor ? floor * 0.9 + rms * 0.1 : floor * 0.998 + rms * 0.002;
-  if (rms > st.peak) st.peak = rms;
-  const loud = rms > Math.max(0.004, floor * 2.2);
-  if (!active) {
+  return rms > Math.max(0.004, floor * 2.2);
+}
+
+function onAudio(pcm, age) {
+  if (!rec) return;
+  const loud = level(pcm);
+  if (state === 'idle') {
     pre.push(pcm); preLen += pcm.length;
     while (preLen - pre[0].length >= PRE) preLen -= pre.shift().length;
-    if (loud) {
-      active = true; quiet = 0;
+    if (loud && age < STALE) {
+      state = 'seg'; quiet = 0;
       const all = new Float32Array(preLen); let o = 0; for (const b of pre) { all.set(b, o); o += b.length; }
-      pre = []; preLen = 0; feed(all);
-    }
+      pre = []; preLen = 0; segLen = all.length; feed(all);
+    } else if (loud) st.drop += pcm.length;
     return;
   }
   quiet = loud ? 0 : quiet + pcm.length;
-  feed(pcm);
-  if (quiet >= HANG) { finish(); active = false; quiet = 0; }
+  if (state === 'seg') {
+    feed(pcm); segLen += pcm.length;
+    if (quiet >= HANG) { finish(); state = 'idle'; }
+    else if (segLen >= MAXSEG) { finish(); state = 'wait'; }
+    else if (age > 3000 && Date.now() - lastSlow > 10000) { lastSlow = Date.now(); post({ type: 'slow' }); }
+    return;
+  }
+  // 'wait': 긴 말의 나머지는 받아 적지 않고 말이 끝나기를 기다림
+  st.drop += pcm.length;
+  if (quiet >= HANG) state = 'idle';
 }
 
 function pump() {
   if (busy) return; busy = true;
   try {
-    while (queue.length) onAudio(queue.shift());
+    while (queue.length) { const m = queue.shift(); onAudio(m.pcm, m.t ? Date.now() - m.t : 0); }
   } catch (e) { post({ type: 'error', msg: (e && e.message) || String(e) }); }
   busy = false;
 }
@@ -102,8 +117,9 @@ onmessage = (e) => {
   else if (m.cmd === 'audio') {
     st.recv += m.pcm.length;
     const now = Date.now();
-    if (now - lastStats > 1000) { lastStats = now; post({ type: 'stats', recv: st.recv, fed: st.fed, ms: st.ms, drop: st.drop, peak: st.peak, floor, active, texts: st.texts, last: st.last }); st.peak = 0; }
-    if (m.t && now - m.t > 3000) { st.drop += m.pcm.length; if (now - lastSlow > 10000) { lastSlow = now; post({ type: 'slow' }); } return; } /* 처리가 밀려 오래된 소리는 버림 */ queue.push(m.pcm); pump(); }
+    if (now - lastStats > 1000) { lastStats = now; post({ type: 'stats', recv: st.recv, fed: st.fed, ms: st.ms, drop: st.drop, peak: st.peak, floor, active: state !== 'idle', texts: st.texts, last: st.last }); st.peak = 0; }
+    queue.push(m); pump();
+  }
   else if (m.cmd === 'ping') post({ type: 'done' });
-  else if (m.cmd === 'reset') { queue.length = 0; pre = []; preLen = 0; active = false; quiet = 0; if (rec && stream) { rec.reset(stream); lastText = ''; } }
+  else if (m.cmd === 'reset') { queue.length = 0; pre = []; preLen = 0; state = 'idle'; quiet = 0; if (rec && stream) { rec.reset(stream); lastText = ''; } }
 };
