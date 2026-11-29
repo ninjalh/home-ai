@@ -1,5 +1,5 @@
 /* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
-const APP_CACHE = 'voice-ai-app-v5';
+const APP_CACHE = 'voice-ai-app-v6';
 const MODEL_CACHE = 'voice-ai-model';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
@@ -7,7 +7,8 @@ const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(APP_CACHE);
-    await c.addAll(SHELL);
+    // 브라우저 캐시를 건너뛰고 항상 최신 파일을 받음
+    await c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })));
     try { await c.add(new Request(VOSK, { mode: 'cors' })); } catch (err) {}
     await self.skipWaiting();
   })());
@@ -48,7 +49,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith((async () => {
       const c = await caches.open(APP_CACHE);
       try {
-        const r = await fetch(req);
+        const r = await fetch(req, { cache: 'no-cache' }); // GitHub Pages 의 10분 캐시 무시
         if (r.ok) c.put(req, r.clone());
         return r;
       } catch (err) {

@@ -37,16 +37,19 @@
   #talk.thinking .holo .r1 { animation-duration: 4s; }
   #talk.thinking .holo .r2 { animation-duration: 6s; }
   #talk.thinking .holo .r3 { animation-duration: 3s; }
-  #idle .holo { width: min(30vmin, 240px); }
+  #idle .holo { width: min(68vmin, 600px); margin-top: -4vh; }
   #start .holo { width: min(30vmin, 220px); }
   body.lite .holo [filter] { filter: none; }
   body.lite .holo .soft { display: none; }
   body.lite .holo .r1, body.lite .holo .r2, body.lite .holo .r3 { animation: none; }
 
   /* ---------- 대기 화면 ---------- */
-  #idle .clock { font-size: min(22vmin, 220px); font-weight: 200; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
-  #idle .date { font-size: min(4.5vmin, 36px); color: var(--dim); margin: 1.2vmin 0 6vmin; }
-  #idle .hint { margin-top: 5vmin; font-size: min(4vmin, 30px); color: var(--dim); }
+  .miniclock { position: fixed; left: 3vmin; bottom: calc(3vmin + 26px); font-size: 16px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .miniclock #clock { color: var(--fg); font-size: 20px; margin-right: 8px; }
+  .ver { position: fixed; right: calc(3vmin + 70px); bottom: calc(3vmin + 18px); font: inherit; font-size: 13px; color: var(--dim); background: none; border: 0; padding: 4px; opacity: .7; }
+  .ver.update { color: var(--warn); opacity: 1; }
+  body.night .miniclock { filter: brightness(.45); }
+  #idle .hint { margin-top: 2vmin; font-size: min(4vmin, 30px); color: var(--dim); }
   #idle .hint b { color: var(--fg); font-weight: 600; }
   body.night #idle { filter: brightness(.45); }
 
@@ -116,8 +119,6 @@
 
 <!-- 대기 화면 -->
 <section id="idle" class="screen">
-  <div class="clock" id="clock">--:--</div>
-  <div class="date" id="date"></div>
   <svg class="holo dim closed" id="holoIdle" viewBox="0 0 200 200" aria-hidden="true"></svg>
   <div class="hint" id="idleHint"></div>
 </section>
@@ -229,6 +230,8 @@
   <div class="row" style="gap:12px"><button class="btn" id="pinCancel">취소</button><button class="btn primary" id="pinOk">확인</button></div>
 </section>
 
+<div class="miniclock" id="miniClock"><span id="clock">--:--</span><span id="date"></span></div>
+<button class="ver" id="verLabel"></button>
 <div class="corner" id="corner"><span class="dot" id="micDot"></span><span id="cornerText"></span></div>
 <button class="gear" id="gear" aria-label="설정 (길게 누르기)"><span class="ring"></span>⚙</button>
 <div class="toast" id="toast"></div>

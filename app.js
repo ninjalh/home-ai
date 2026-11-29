@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -46,6 +46,8 @@ function show(name) {
   current = name;
   $('gear').style.display = (name === 'idle') ? '' : 'none';
   $('corner').style.display = (name === 'idle' || name === 'talk') ? '' : 'none';
+  $('miniClock').style.display = (name === 'idle') ? '' : 'none';
+  $('verLabel').style.display = (name === 'idle' || name === 'start') ? '' : 'none';
 }
 let toastTimer;
 function toast(msg, ms = 4000) {
@@ -991,9 +993,20 @@ $('endBtn').onclick = () => endTalk(true);
 
 /* ------------------------------------------------------------------ 서비스 워커 */
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (current === 'start' && !audio.ctx) boot(); });
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // 30분마다 새 버전 확인
+    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+  }).catch((e) => console.warn('SW', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (current === 'start' && !audio.ctx) { if (hadController) location.reload(); else boot(); return; }
+    // 사용 중이면 오른쪽 아래에 알림만 표시. 누르면 새 버전 적용 (다시 "시작하기" 필요)
+    $('verLabel').textContent = `v${APP_VERSION} · 새 버전 있음, 눌러서 적용`;
+    $('verLabel').classList.add('update');
+  });
 }
+$('verLabel').textContent = 'v' + APP_VERSION;
+$('verLabel').onclick = () => { if ($('verLabel').classList.contains('update')) location.reload(); };
 function applyLite() { document.body.classList.toggle('lite', !!S.lite); }
 applyLite();
 show('start');
