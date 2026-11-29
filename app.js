@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -794,6 +794,26 @@ window.onAppWake = (text, final) => {
   const who = wake.check(text);
   if (who) startTalk(who);
 };
+// 가족 목소리로 호출어 알아채기 (앱이 녹음과 비교한 결과)
+window.onAppVoice = (score) => {
+  if (testing) { $('testHear').textContent = '✓ 등록한 목소리와 같아요! (차이 ' + (+score).toFixed(2) + ')'; chime(true); return; }
+  if (current !== 'idle' || talk.active) return;
+  startTalk('kid');
+};
+window.onAppEnroll = (ok, msg, count) => {
+  $('enrollBtn').disabled = false; $('enrollBtn').textContent = '목소리 등록 (호출어 한 번 말하기)';
+  const el = $('enrollNote');
+  if (ok) { el.className = 'note ok'; el.textContent = '등록했어요! 지금 ' + count + '개. 가족마다 2~3번씩 등록하면 좋아요.'; chime(true); }
+  else { el.className = 'note warn'; el.textContent = msg + ' (지금 ' + count + '개)'; }
+  if (!testing && current === 'settings') APP.stopWake();
+};
+function refreshEnroll() {
+  if (!APP || !APP.voiceCount) return;
+  const n = app.ready ? APP.voiceCount() : 0;
+  $('enrollNote').className = 'note'; $('enrollNote').textContent = app.ready ? '등록된 목소리 ' + n + '개' : '호출어 모델이 준비되면 등록할 수 있어요.';
+}
+const VOICE_FACTOR = { low: 1.5, mid: 1.7, high: 1.9 };
+function appVoiceSens() { if (APP && APP.voiceFactor && app.ready) try { APP.voiceFactor(VOICE_FACTOR[S.wakeSens] || 1.7); } catch (e) {} }
 function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
 function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
 // 호출어 목록을 앱 인식기에 알려 줌 (그 말을 더 잘 받아 적도록)
@@ -809,7 +829,7 @@ function goIdle() {
   if (APP) {
     show('idle'); audio.sink = null; closeMic(); stopClap();
     brightness(-1);
-    if (app.ready) { appHotwords(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
+    if (app.ready) { appHotwords(); appVoiceSens(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
     else corner('warn', '호출어 준비 중 · 화면을 눌러도 돼요');
     return;
   }
@@ -1204,7 +1224,7 @@ function stopTest() {
 function openSettings(firstRun) {
   if (talk.active) endTalk(false);
   audio.sink = null; wake.stop(); stopClap(); if (APP) { APP.stopWake(); brightness(-1); }
-  S = store.get(); fillSettings(); refreshModelStatus(); refreshVocabNote();
+  S = store.get(); fillSettings(); refreshModelStatus(); refreshVocabNote(); refreshEnroll();
   show('settings'); $('settings').scrollTop = 0;
   $('settings').dataset.first = firstRun ? '1' : '';
 }
@@ -1222,6 +1242,13 @@ $('keyShow').onclick = () => { const i = $('s_apiKey'); i.type = i.type === 'pas
 for (const id of ['s_wakeKid', 's_wakeKidAlt', 's_wakeAdult', 's_wakeAdultAlt']) $(id).addEventListener('input', refreshVocabNote);
 $('s_grammar').onchange = $('s_wakeSens').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
 $('testBtn').onclick = toggleTest;
+$('enrollBtn').onclick = async () => {
+  if (!app.ready) { $('enrollNote').textContent = '호출어 모델 준비 중…'; try { await appPrepare(); } catch (e) { $('enrollNote').textContent = e.message; return; } }
+  $('enrollBtn').disabled = true; $('enrollBtn').textContent = '듣는 중… 호출어를 한 번 말해 주세요';
+  $('enrollNote').className = 'note'; $('enrollNote').textContent = '평소 부르듯이 자연스럽게 한 번만 말해 주세요.';
+  APP.enroll();
+};
+$('enrollClear').onclick = () => { if (!APP || !app.ready) return; APP.voiceClear(); setTimeout(refreshEnroll, 300); };
 let clapTesting = false, clapCount = 0;
 $('clapTest').onclick = async () => {
   if (clapTesting) { clapTesting = false; stopClap(); if (audio.sink === 'clap') audio.sink = null; $('clapTest').textContent = '손뼉 테스트'; $('clapHear').textContent = ''; return; }

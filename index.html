@@ -57,6 +57,7 @@
   #idle .hint b { color: var(--fg); font-weight: 600; }
   body.night #idle { filter: brightness(.45); }
   body.inapp .webonly { display: none !important; }
+  body:not(.inapp) .apponly { display: none !important; }
   #idle { transition: filter 2s; }
   body.idledim #idle { filter: brightness(.3); }
   body.night.idledim #idle { filter: brightness(.2); }
@@ -199,6 +200,12 @@
       <label>호출어 테스트: 아래에 태블릿이 알아들은 말이 표시됩니다 (태블릿 안에서만 처리)</label>
       <div class="row"><button class="btn" id="testBtn">테스트 시작</button><div class="hear" id="testHear"></div></div>
       <div class="note">마이크 소리 크기</div><div class="bar"><i id="micBar"></i></div>
+      <div class="apponly">
+        <label>가족 목소리로 호출어 등록 (앱 전용)</label>
+        <div class="note">가족이 각자 평소처럼 호출어를 2~3번씩 말해 등록해 두면, 그 목소리와 비슷한 소리를 듣고 바로 알아채요. 녹음은 태블릿 안에만 저장돼요.</div>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="enrollBtn">목소리 등록 (호출어 한 번 말하기)</button><button class="btn" id="enrollClear">등록한 목소리 모두 지우기</button></div>
+        <div id="enrollNote" class="note"></div>
+      </div>
       <div class="note">진단 정보 (호출어가 안 되면 아래 버튼으로 복사해서 보내 주세요)</div>
       <pre id="diag" class="note" style="white-space:pre-wrap;font-size:12px;margin:4px 0"></pre>
       <button class="btn" id="diagCopy">진단 정보 복사</button>
@@ -276,6 +283,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.7.2" defer></script>
+<script src="app.js?v=1.8.0" defer></script>
 </body>
 </html>

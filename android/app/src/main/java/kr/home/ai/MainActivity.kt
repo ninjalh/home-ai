@@ -162,9 +162,12 @@ class MainActivity : Activity() {
                     if (!modelReady()) download()
                     status("호출어 모델 불러오는 중…")
                     if (engine == null) {
-                        val e = WakeEngine(modelDir,
+                        val vm = VoiceMatch(File(filesDir, "voice")).also { it.load() }
+                        val e = WakeEngine(modelDir, vm,
                             onText = { t, f -> js("window.onAppWake && window.onAppWake(${JSONObject.quote(t)}, $f)") },
-                            onLevel = { level = it })
+                            onLevel = { level = it },
+                            onVoice = { sc -> js("window.onAppVoice && window.onAppVoice($sc)") },
+                            onEnroll = { ok, msg -> js("window.onAppEnroll && window.onAppEnroll($ok, ${JSONObject.quote(msg)}, ${vm.count})") })
                         e.load()
                         e.hotwords = pendingHotwords
                         engine = e
@@ -182,6 +185,13 @@ class MainActivity : Activity() {
         @JavascriptInterface fun level(): Float = level
         /** 호출어 목록 (줄바꿈으로 구분). 다음 듣기 시작부터 적용 */
         @JavascriptInterface fun setHotwords(words: String) { exec.execute { engine?.hotwords = words; pendingHotwords = words } }
+
+        /** 가족 목소리 등록: 다음 한 마디를 녹음 (결과는 onAppEnroll) */
+        @JavascriptInterface fun enroll() { exec.execute { engine?.let { it.enrolling = true; it.start() } } }
+        @JavascriptInterface fun voiceCount(): Int = engine?.voice?.count ?: 0
+        @JavascriptInterface fun voiceClear() { exec.execute { engine?.voice?.clear() } }
+        /** 목소리 비교 민감도 (1.5 낮음 ~ 1.9 높음) */
+        @JavascriptInterface fun voiceFactor(f: Float) { exec.execute { engine?.voice?.let { it.factor = f.coerceIn(1.2f, 2.2f); it.recalc() } } }
 
         /** 화면 밝기 (0~1, 음수면 기기 설정을 따름) */
         @JavascriptInterface fun setBrightness(v: Float) {

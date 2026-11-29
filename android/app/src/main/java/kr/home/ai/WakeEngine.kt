@@ -21,7 +21,17 @@ import kotlin.math.sqrt
  * 태블릿 안에서 한국어 음성 인식(sherpa-onnx, 네이티브)으로 받아 적고, 글자를 웹 화면에 넘김.
  * 소리는 어디에도 전송하지 않음.
  */
-class WakeEngine(private val modelDir: File, private val onText: (String, Boolean) -> Unit, private val onLevel: (Float) -> Unit) {
+class WakeEngine(
+    private val modelDir: File,
+    val voice: VoiceMatch,
+    private val onText: (String, Boolean) -> Unit,
+    private val onLevel: (Float) -> Unit,
+    private val onVoice: (Float) -> Unit,
+    private val onEnroll: (Boolean, String) -> Unit,
+) {
+    // 목소리 등록: 다음에 들리는 한 마디를 녹음해 저장
+    @Volatile var enrolling = false
+    @Volatile private var enrollStarted = 0L
     private var recognizer: OnlineRecognizer? = null
     @Volatile private var running = false
     /** 호출어를 더 잘 듣도록 인식기에 미리 알려 주는 말 (한 줄에 하나) */
@@ -76,6 +86,13 @@ class WakeEngine(private val modelDir: File, private val onText: (String, Boolea
             val buf = ShortArray(1600) // 0.1초
             var last = ""
             var speech = 0.02f
+            // 최근 1.5초 소리 (목소리 비교용)
+            val ringLen = VoiceMatch.QFRAMES * VoiceMatch.HOP + VoiceMatch.WIN
+            val ring = FloatArray(ringLen); var ringFill = 0
+            val energy = FloatArray(15); var ePos = 0
+            var sinceCheck = 0; var refractoryUntil = 0L
+            // 등록용
+            val enr = ArrayList<FloatArray>(); var enrSpeech = false; var enrQuiet = 0
             ar.startRecording()
             try {
                 while (running) {
@@ -86,6 +103,36 @@ class WakeEngine(private val modelDir: File, private val onText: (String, Boolea
                     for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; s += v * v }
                     val rms = sqrt(s / n).toFloat()
                     onLevel(rms)
+                    // 원래 소리를 최근 1.5초 버퍼에 보관
+                    if (n >= ringLen) { System.arraycopy(f, n - ringLen, ring, 0, ringLen); ringFill = ringLen }
+                    else { System.arraycopy(ring, n, ring, 0, ringLen - n); System.arraycopy(f, 0, ring, ringLen - n, n); ringFill = minOf(ringLen, ringFill + n) }
+                    energy[ePos] = rms; ePos = (ePos + 1) % energy.size
+
+                    if (enrolling) {
+                        val now = System.currentTimeMillis()
+                        if (enrollStarted == 0L) { enrollStarted = now; enr.clear(); enrSpeech = false; enrQuiet = 0 }
+                        val loud = rms > 0.006f
+                        if (!enrSpeech && loud) { enrSpeech = true; enr.add(ring.copyOfRange(ringLen - n - 4800, ringLen - n)) } // 말 시작 0.3초 전부터
+                        if (enrSpeech) { enr.add(f.copyOf()); enrQuiet = if (loud) 0 else enrQuiet + n }
+                        if (enrSpeech && enrQuiet >= 6400) {
+                            val all = FloatArray(enr.sumOf { it.size }); var o = 0; for (b in enr) { System.arraycopy(b, 0, all, o, b.size); o += b.size }
+                            enrolling = false; enrollStarted = 0L
+                            val ok = voice.add(all)
+                            onEnroll(ok, if (ok) "" else "말소리가 너무 짧거나 길어요. 호출어만 한 번 말해 주세요.")
+                        } else if (now - enrollStarted > 8000) {
+                            enrolling = false; enrollStarted = 0L
+                            onEnroll(false, if (enrSpeech) "말이 끝나지 않았어요. 조용한 곳에서 호출어만 말해 주세요." else "소리가 들리지 않았어요.")
+                        }
+                    } else if (voice.count > 0) {
+                        // 0.1초마다: 최근 1.5초에 말소리가 있으면 녹음과 비교
+                        sinceCheck += n
+                        val now = System.currentTimeMillis()
+                        if (sinceCheck >= 1600 && ringFill == ringLen && now > refractoryUntil && (energy.maxOrNull() ?: 0f) > 0.005f) {
+                            sinceCheck = 0
+                            val score = voice.best(VoiceMatch.mfcc(ring))
+                            if (score < voice.threshold) { refractoryUntil = now + 2500; onVoice(score) }
+                        }
+                    }
                     // 마이크 소리가 작은 기기를 위해 말소리 크기를 보통 수준으로 키움 (최대 20배)
                     if (rms > 0.003f) speech = speech * 0.95f + rms * 0.05f
                     val g = (0.08f / speech).coerceIn(1f, 20f)
