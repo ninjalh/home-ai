@@ -205,6 +205,7 @@
         <div class="note">가족이 각자 평소처럼 호출어를 2~3번씩 말해 등록해 두면, 그 목소리와 비슷한 소리를 듣고 바로 알아채요. 녹음은 태블릿 안에만 저장돼요.</div>
         <div class="row" style="margin-top:8px"><button class="btn primary" id="enrollBtn">목소리 등록 (호출어 한 번 말하기)</button><button class="btn" id="enrollClear">등록한 목소리 모두 지우기</button></div>
         <div id="enrollNote" class="note"></div>
+        <label class="check"><input type="checkbox" id="s_voiceMatch"> 등록한 목소리로 알아채기 (잘못 자주 켜지면 끄세요. 끄면 "딱지" 말소리로만 켜져요)</label>
       </div>
       <div class="note">진단 정보 (호출어가 안 되면 아래 버튼으로 복사해서 보내 주세요)</div>
       <pre id="diag" class="note" style="white-space:pre-wrap;font-size:12px;margin:4px 0"></pre>
@@ -308,6 +309,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.13.0" defer></script>
+<script src="app.js?v=1.14.0" defer></script>
 </body>
 </html>

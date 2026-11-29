@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -661,25 +661,30 @@ const music = {
   tools() {
     if (!this.on()) return [];
     return [
-      { name: 'music_control', description: '태블릿의 음악 앱(지니뮤직)을 재생, 멈춤, 다음 곡, 이전 곡으로 조절한다.',
+      { name: 'music_control', description: '사용자가 "지니뮤직"이라고 직접 말했을 때만 쓴다. 태블릿의 음악 앱(지니뮤직)을 재생, 멈춤, 다음 곡, 이전 곡으로 조절한다.',
         parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['play', 'pause', 'next', 'previous'], description: '재생 play, 멈춤 pause, 다음 곡 next, 이전 곡 previous' } }, required: ['action'] } },
-      { name: 'music_play_search', description: '지니뮤직에서 노래, 가수, 앨범, 장르를 찾아 튼다. 예: "아이유 노래", "동요", "신나는 노래".',
+      { name: 'music_play_search', description: '사용자가 "지니뮤직"이라고 직접 말했을 때만 쓴다. 지니뮤직에서 노래, 가수, 앨범, 장르를 찾아 튼다. 예: "아이유 노래", "동요", "신나는 노래".',
         parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: '찾을 노래·가수·장르' } }, required: ['query'] } },
       { name: 'music_volume', description: '태블릿 음악 소리 크기를 바꾼다. level(0~100)이나 change(up/down) 중 하나를 쓴다.',
         parameters: { type: 'OBJECT', properties: { level: { type: 'NUMBER', description: '0~100' }, change: { type: 'STRING', enum: ['up', 'down'] } } } },
     ];
   },
   has(name) { return /^music_/.test(name); },
+  // 음악은 이번 대화에서 "지니뮤직"이라고 직접 말했을 때만 틂 (아이들 대화에 잘못 켜지는 것 방지)
+  asked: () => /지니|genie|진이\s*뮤|지니어스/i.test(talk.heard || ''),
+  refuse: { ok: false, message: '음악은 "지니뮤직"이라는 말이 들어가야 틀 수 있어요. 예: "지니뮤직에서 동요 틀어 줘". 사용자에게 이렇게 다시 말해 달라고 짧게 알려 줘.' },
   // 재생은 대화가 끝난 뒤에 실행 (AI 목소리와 겹치면 음악 앱이 멈춰 버림)
   call(name, args) {
     if (!this.on()) return Promise.resolve({ ok: false, message: '음악 조절은 태블릿 앱에서만 돼요' });
     if (name === 'music_control') {
       const a = String(args.action || '');
       if (a === 'pause') { talk.musicWas = false; talk.musicAfter = null; return Promise.resolve(this.j(APP.mediaKey('pause'))); }
+      if (!this.asked()) return Promise.resolve(this.refuse);
       talk.musicAfter = { key: a }; talk.musicWas = false;
       return Promise.resolve({ ok: true, message: '대화가 끝나면 바로 실행돼요. 짧게 대답하고 대화를 끝내.' });
     }
     if (name === 'music_play_search') {
+      if (!this.asked()) return Promise.resolve(this.refuse);
       const info = this.j(APP.mediaInfo());
       if (info.genie === false) return Promise.resolve({ ok: false, message: '태블릿에 지니뮤직이 없어요' });
       talk.musicAfter = { search: String(args.query || '') }; talk.musicWas = false;
@@ -852,10 +857,11 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  common.push('음악, 블루투스, 폰 울리기 같은 기기 조작은 누군가 너에게 분명하게 부탁했을 때만 해. 사람들끼리 나누는 이야기에 나온 말만 듣고 스스로 실행하지 마. 너를 부르지 않고 자기들끼리 이야기하는 것 같으면 대답하지 말고 end_conversation 을 호출해.');
   common.push('날씨, 기온, 비, 눈, 미세먼지를 물으면 "알 수 없다"고 하지 말고 반드시 get_weather 도구로 실제 날씨를 조회해서 알려 줘. 우리 집 동네는 ' + (S.weatherPlace || '설정한 동네') + '야.');
   common.push('오늘은 ' + memos.today() + '이야. 사용자가 "기억해 둬", "메모해 줘"라고 하면 remember 도구로 저장하고 짧게 "기억했어요"라고 말해. 전에 말해 둔 것을 물으면 recall 로 찾아서 알려 줘. 유통기한처럼 날짜가 있으면 오늘 날짜와 비교해서 며칠 남았는지도 알려 줘. 다 쓴 것이나 지워 달라는 것은 forget 으로 지워.');
   if (phones.on()) common.push('누가 "OO 폰 찾아줘", "내 핸드폰 어디 있어"처럼 휴대폰을 찾으면 find_phone 도구로 그 폰을 울려. 누구 폰인지 모르면 누구 폰인지 한 번만 물어봐. 폰 주인 이름은 도구에만 넣고 대답에서는 되도록 "폰"이라고만 말해.');
-  if (music.on()) common.push('사용자가 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
+  if (music.on()) common.push('사용자가 "지니뮤직"이라는 말을 넣어서 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
   if (bt.on()) common.push('사용자가 블루투스 스피커나 이어폰 같은 기기를 연결하거나 끊어 달라고 하면 bluetooth_connect, bluetooth_disconnect 도구를 써. 이름이 정확하지 않아도 목록에서 가장 비슷한 기기를 골라. 결과 메시지를 짧게 그대로 알려 줘.');
   const kid = [
     '지금은 어린아이와 이야기하고 있어.',
@@ -1020,12 +1026,21 @@ window.onAppWake = (text, final) => {
   if (testing) { $('testHear').textContent = `들린 말: ${text} · 호출어와 ${wake.similarity(text)}% 비슷`; const who = wake.check(text); if (who) { $('testHear').textContent = who === 'adult' ? '✓ 부모 모드 호출어 인식!' : '✓ 아이 모드 호출어 인식!'; chime(true); } return; }
   if (current !== 'idle' || talk.active) return;
   const who = wake.check(text);
-  if (who) startTalk(who);
+  if (who) { wakeLog.add('들린 말 "' + text + '"'); startTalk(who); }
+};
+// 최근 호출 기록: 어떤 소리로 켜졌고 켜진 뒤 무슨 말을 들었는지 (잘못 켜지는 원인 찾기용, 태블릿 안에만 저장)
+const wakeLog = {
+  KEY: 'voiceai.wakelog',
+  all() { try { return JSON.parse(localStorage.getItem(this.KEY) || '[]'); } catch (e) { return []; } },
+  add(src) { const l = this.all(); l.push({ t: Date.now(), src, heard: '' }); try { localStorage.setItem(this.KEY, JSON.stringify(l.slice(-30))); } catch (e) {} },
+  heard(text) { const l = this.all(); if (!l.length || l[l.length - 1].heard) return; l[l.length - 1].heard = (text || '').trim().slice(0, 40) || '(아무 말 없음)'; try { localStorage.setItem(this.KEY, JSON.stringify(l)); } catch (e) {} },
+  text(n) { return this.all().slice(-n).reverse().map((e) => new Date(e.t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' + e.src + ' → ' + (e.heard || '')).join('\n'); },
 };
 // 가족 목소리로 호출어 알아채기 (앱이 녹음과 비교한 결과)
 window.onAppVoice = (score) => {
   if (testing) { $('testHear').textContent = '✓ 등록한 목소리와 같아요! (차이 ' + (+score).toFixed(2) + ')'; chime(true); return; }
-  if (current !== 'idle' || talk.active) return;
+  if (current !== 'idle' || talk.active || S.voiceMatch === false) return;
+  wakeLog.add('목소리 비교 (차이 ' + (+score).toFixed(2) + ')');
   startTalk('kid');
 };
 window.onAppEnroll = (ok, msg, count) => {
@@ -1040,7 +1055,7 @@ function refreshEnroll() {
   const n = app.ready ? APP.voiceCount() : 0;
   $('enrollNote').className = 'note'; $('enrollNote').textContent = app.ready ? '등록된 목소리 ' + n + '개' : '호출어 모델이 준비되면 등록할 수 있어요.';
 }
-const VOICE_FACTOR = { low: 1.5, mid: 1.7, high: 1.9 };
+const VOICE_FACTOR = { low: 1.35, mid: 1.5, high: 1.7 }; // 아이들 대화에 잘못 켜져서 한 단계씩 엄격하게 (2026-11-30)
 function appVoiceSens() { if (APP && APP.voiceFactor && app.ready) try { APP.voiceFactor(VOICE_FACTOR[S.wakeSens] || 1.7); } catch (e) {} }
 function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
 function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
@@ -1074,7 +1089,7 @@ function goIdle() {
 
 async function startTalk(mode) {
   if (talk.active) return;
-  talk.active = true; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
+  talk.active = true; talk.heard = ''; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
   $('capYou').textContent = ''; $('capAi').textContent = '';
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
@@ -1123,7 +1138,7 @@ function onLive(ev) {
     case 'you':
       talk.lastActivity = Date.now();
       if (talk.newTurn) { talk.youText = ''; talk.aiText = ''; $('capAi').textContent = ''; talk.newTurn = false; }
-      talk.youText += ev.text; $('capYou').textContent = talk.youText.trim();
+      talk.youText += ev.text; talk.heard = (talk.heard || '') + ev.text; $('capYou').textContent = talk.youText.trim();
       if (isBye(talk.youText)) byeHeard();
       break;
     case 'ai': talk.lastActivity = Date.now(); talk.aiText += ev.text; $('capAi').textContent = talk.aiText.trim(); break;
@@ -1142,7 +1157,7 @@ function onLive(ev) {
 
 function endTalk(withChime) {
   if (!talk.active) return;
-  talk.active = false; clearInterval(talk.timer);
+  talk.active = false; clearInterval(talk.timer); wakeLog.heard(talk.heard);
   audio.sink = null; live.close(true);
   if (withChime) chime(false);
   goIdle();
@@ -1360,6 +1375,7 @@ function fillSettings() {
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   for (const f of FIELDS) $('s_' + f).value = S[f] == null ? '' : S[f];
   $('s_grammar').checked = !!S.grammar;
+  if ($('s_voiceMatch')) $('s_voiceMatch').checked = S.voiceMatch !== false;
   $('s_lite').checked = !!S.lite;
   const known = LIVE_MODELS.some(([v]) => v === S.model);
   $('s_modelSel').value = known ? S.model : 'custom';
@@ -1374,6 +1390,7 @@ function readSettings() {
   for (const f of FIELDS) n[f] = $('s_' + f).value.trim();
   n.silence = Math.max(5, Math.min(120, parseInt(n.silence, 10) || 12));
   n.grammar = $('s_grammar').checked;
+  if ($('s_voiceMatch')) n.voiceMatch = $('s_voiceMatch').checked;
   n.lite = $('s_lite').checked;
   n.model = $('s_modelSel').value;
   if (n.model === 'custom') n.model = 'custom';
@@ -1420,7 +1437,8 @@ function diagText() {
     // 앱에서는 호출어를 앱이 직접 듣기 때문에 웹 인식기(엔진·모델 표시)는 쓰지 않음
     let lv = 0, vc = 0; try { lv = APP.level(); vc = APP.voiceCount(); } catch (e) {}
     return '버전 ' + APP_VERSION + ' · 앱 ' + APP.version() + (app.ready ? ' · 호출어 준비됨' : ' · 호출어 준비 안 됨') + ' · 등록된 목소리 ' + vc + '개\n'
-      + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음');
+      + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음') + ' · 목소리 비교 ' + (S.voiceMatch === false ? '끔' : '켬' + (APP.voiceThreshold ? ' (기준 ' + (+APP.voiceThreshold()).toFixed(2) + ')' : ''))
+      + '\n최근 호출 (어떻게 켜졌는지 → 켜진 뒤 들은 말):\n' + (wakeLog.text(8) || '없음');
   }
   const lines = [
     '버전 ' + APP_VERSION + (APP ? ' · 앱 ' + APP.version() + (app.ready ? ' (호출어 준비됨)' : ' (준비 안 됨)') : '') + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),

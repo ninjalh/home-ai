@@ -161,7 +161,7 @@ class VoiceMatch(private val dir: File) {
         val d = ArrayList<Float>()
         for (i in templates.indices) for (j in i + 1 until templates.size) d.add(dtwFull(templates[i], templates[j]))
         val intra = if (d.isEmpty()) 1.4f else d.average().toFloat()
-        threshold = (intra * factor).coerceIn(1.8f, 2.8f)
+        threshold = (intra * factor).coerceIn(1.5f, 2.6f) // 잘못 켜짐이 잦아 아래쪽 한도를 낮춤
     }
 
     /** 새 녹음 추가. 말소리가 너무 짧거나 길면 null */

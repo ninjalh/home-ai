@@ -207,6 +207,7 @@ class MainActivity : Activity() {
         /** 가족 목소리 등록: 다음 한 마디를 녹음 (결과는 onAppEnroll) */
         @JavascriptInterface fun enroll() { exec.execute { engine?.let { it.enrolling = true; it.start() } } }
         @JavascriptInterface fun voiceCount(): Int = engine?.voice?.count ?: 0
+        @JavascriptInterface fun voiceThreshold(): Float = engine?.voice?.threshold ?: 0f
         @JavascriptInterface fun voiceClear() { exec.execute { engine?.voice?.clear() } }
         /** 목소리 비교 민감도 (1.5 낮음 ~ 1.9 높음) */
         @JavascriptInterface fun voiceFactor(f: Float) { exec.execute { engine?.voice?.let { it.factor = f.coerceIn(1.2f, 2.2f); it.recalc() } } }
