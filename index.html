@@ -227,6 +227,16 @@
       <textarea id="s_extra" placeholder="예: 숙제는 답을 바로 알려주지 말고 힌트를 주세요."></textarea>
     </div>
 
+    <div class="apponly">
+    <h3>폰 찾기</h3>
+    <div class="card">
+      <div class="note">아이 폰에 <b>폰 찾기</b> 앱을 깔고 같은 이름을 넣어 두면, 태블릿에 "딱지야, 은호 폰 찾아줘" 하면 그 폰이 무음이어도 크게 울려요. 집 와이파이 안에서만 신호가 오가요. 이름은 이 태블릿에만 저장돼요.</div>
+      <div id="phoneList"></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="phoneAdd">이름 추가</button><a class="btn" href="https://github.com/ninjalh/home-ai/releases/download/app/phone-finder.apk" target="_blank" rel="noopener">폰 찾기 앱 주소</a></div>
+      <div id="phoneNote" class="note"></div>
+    </div>
+    </div>
+
     <h3>4. Gemini 연결</h3>
     <div class="card">
       <label>Gemini API 키 (Google AI Studio에서 무료 발급)</label>
@@ -283,6 +293,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.10.0" defer></script>
+<script src="app.js?v=1.11.0" defer></script>
 </body>
 </html>

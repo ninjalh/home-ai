@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -704,6 +704,52 @@ const music = {
   },
 };
 
+/* ------------------------------------------------------------------ 아이 폰 찾기 (앱 전용, 집 와이파이로 신호) */
+const phones = {
+  on: () => !!(APP && APP.phoneRing) && (S.phones || []).length > 0,
+  norm: (t) => String(t || '').replace(/\s|폰|핸드폰|휴대폰|전화|의$/g, '').toLowerCase(),
+  // 말한 이름과 가장 가까운 등록 이름 (받아 적기가 조금 틀려도: 한 글자 차이까지)
+  match(q) {
+    const k = this.norm(q), list = S.phones || [];
+    if (!k) return list.length === 1 ? list[0] : null;
+    let best = null, bd = 9;
+    for (const n of list) {
+      const m = this.norm(n);
+      if (m === k || k.includes(m) || m.includes(k)) return n;
+      const d = editDist(k, m); if (d < bd) { bd = d; best = n; }
+    }
+    return bd <= 1 ? best : null;
+  },
+  tools() {
+    if (!this.on()) return [];
+    return [{ name: 'find_phone', description: '가족의 휴대폰을 찾도록 그 폰을 크게 울린다. 누구 폰인지 사용자가 말한 이름을 그대로 넣는다. stop 이 true 면 울림을 멈춘다.',
+      parameters: { type: 'OBJECT', properties: { owner: { type: 'STRING', description: '폰 주인 이름 (사용자가 말한 그대로)' }, stop: { type: 'BOOLEAN', description: '울림 멈추기면 true' } }, required: ['owner'] } }];
+  },
+  has: (name) => name === 'find_phone',
+  ring(name, stop) {
+    const id = ++bt.seq;
+    return new Promise((res) => {
+      const to = setTimeout(() => { delete bt.waits[id]; res({ ok: false, message: '응답이 없어요' }); }, 15000);
+      bt.waits[id] = (r) => { clearTimeout(to); res(r); };
+      APP.phoneRing(id, name, !!stop);
+    });
+  },
+  async call(name, args) {
+    const who = this.match(args.owner);
+    if (!who) return { ok: false, message: '등록된 폰이 아니에요. 부모님이 설정에서 이름을 추가해야 해요.' };
+    const r = await this.ring(who, args.stop);
+    // 이름은 다시 말하지 않도록 결과에서 뺌
+    return { ok: !!r.ok, message: r.ok ? (args.stop ? '울림을 멈췄어요' : '폰이 울리고 있어요. 소리 나는 쪽으로 가 보라고 말해 줘.') : '폰이 대답하지 않아요. 폰이 집 와이파이에 연결돼 있는지 확인해 보라고 말해 줘.' };
+  },
+};
+function editDist(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -713,6 +759,7 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  if (phones.on()) common.push('누가 "OO 폰 찾아줘", "내 핸드폰 어디 있어"처럼 휴대폰을 찾으면 find_phone 도구로 그 폰을 울려. 누구 폰인지 모르면 누구 폰인지 한 번만 물어봐. 폰 주인 이름은 도구에만 넣고 대답에서는 되도록 "폰"이라고만 말해.');
   if (music.on()) common.push('사용자가 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
   if (bt.on()) common.push('사용자가 블루투스 스피커나 이어폰 같은 기기를 연결하거나 끊어 달라고 하면 bluetooth_connect, bluetooth_disconnect 도구를 써. 이름이 정확하지 않아도 목록에서 가장 비슷한 기기를 골라. 결과 메시지를 짧게 그대로 알려 줘.');
   const kid = [
@@ -765,7 +812,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools()) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -816,7 +863,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        (bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
+        (phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });
@@ -1223,6 +1270,7 @@ function fillSettings() {
   $('s_modelSel').value = known ? S.model : 'custom';
   if (!known) $('s_modelCustom').value = S.model;
   $('s_modelCustom').style.display = $('s_modelSel').value === 'custom' ? '' : 'none';
+  renderPhones(S.phones || []);
   $('aboutNote').textContent = `버전 ${APP_VERSION} · 호출어 전에는 마이크 소리가 태블릿 밖으로 나가지 않습니다. 호출어가 인식된 뒤의 소리만 Gemini로 전송됩니다.`;
 }
 function readSettings() {
@@ -1234,6 +1282,7 @@ function readSettings() {
   n.model = $('s_modelSel').value;
   if (n.model === 'custom') n.model = 'custom';
   if (!n.wakeKid) n.wakeKid = DEFAULTS.wakeKid;
+  n.phones = readPhones();
   return n;
 }
 // 저장소 확인이 멈추면 기다리지 않고 넘어감
@@ -1456,3 +1505,30 @@ function applyLite() { document.body.classList.toggle('lite', !!S.lite); }
 applyLite();
 show('start');
 boot();
+
+/* 설정: 폰 찾기 이름 목록 (추가·수정·삭제·시험 울리기) */
+function readPhones() {
+  return [...document.querySelectorAll('#phoneList input')].map((i) => i.value.trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+}
+function renderPhones(list) {
+  const box = $('phoneList'); if (!box) return;
+  box.innerHTML = '';
+  list.forEach((name) => addPhoneRow(name));
+  if (!list.length) $('phoneNote').textContent = '아직 등록된 이름이 없어요. "이름 추가"를 눌러 주세요.';
+}
+function addPhoneRow(name) {
+  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+  const inp = document.createElement('input'); inp.placeholder = '이름 (아이 폰 앱에 넣은 것과 똑같이)'; inp.value = name || '';
+  const test = document.createElement('button'); test.className = 'btn'; test.textContent = '울려 보기';
+  const del = document.createElement('button'); del.className = 'btn'; del.textContent = '삭제';
+  test.onclick = async () => {
+    const v = inp.value.trim(); if (!v || !APP || !APP.phoneRing) return;
+    test.disabled = true; $('phoneNote').textContent = v + ' 폰에 신호 보내는 중…';
+    const r = await phones.ring(v, false);
+    $('phoneNote').textContent = r.message || (r.ok ? '울리고 있어요' : '대답이 없어요'); test.disabled = false;
+  };
+  del.onclick = () => { row.remove(); $('phoneNote').textContent = '저장하고 닫기를 누르면 지워져요.'; };
+  row.append(inp, test, del); $('phoneList').appendChild(row);
+  return inp;
+}
+if ($('phoneAdd')) $('phoneAdd').onclick = () => { addPhoneRow('').focus(); $('phoneNote').textContent = ''; };

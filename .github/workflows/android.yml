@@ -80,14 +80,17 @@ jobs:
         run: |
           set -e
           cp android/app/build/outputs/apk/release/app-release.apk home-ai.apk
-          ls -la home-ai.apk
+          cp android/finder/build/outputs/apk/release/finder-release.apk phone-finder.apk
+          ls -la home-ai.apk phone-finder.apk
           gh release view app >/dev/null 2>&1 || gh release create app --title "우리집 AI 태블릿 앱" --notes "태블릿 크롬에서 home-ai.apk 를 받아 설치하세요."
-          gh release upload app home-ai.apk --clobber
+          gh release upload app home-ai.apk phone-finder.apk --clobber
           gh release edit app --notes "태블릿 크롬에서 home-ai.apk 를 받아 설치하세요. (버전 1.0.${{ github.run_number }})"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: home-ai-apk
-          path: home-ai.apk
+          path: |
+            home-ai.apk
+            phone-finder.apk
           if-no-files-found: ignore

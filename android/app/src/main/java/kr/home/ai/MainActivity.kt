@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     @Volatile private var pendingHotwords = ""
     private val bt by lazy { Bt(applicationContext) }
     private val media by lazy { Media(this) }
+    private val phone by lazy { Phone(applicationContext) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -188,6 +189,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 아이 폰 찾기: 결과는 window.onAppBt(id, json) 으로 (비동기 결과 공통 통로) */
+        @JavascriptInterface fun phoneRing(id: Int, name: String, stop: Boolean) { thread { val r = try { phone.ring(name, stop) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
         /** 음악(지니뮤직) 조절: 결과는 JSON 문자열 */
         @JavascriptInterface fun mediaKey(action: String): String = try { media.key(action).toString() } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()).toString() }
         @JavascriptInterface fun mediaSearch(q: String): String = try { media.search(q).toString() } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()).toString() }
