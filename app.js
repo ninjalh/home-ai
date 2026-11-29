@@ -1,12 +1,21 @@
 /* 우리집 AI — 태블릿 음성 AI (PWA)
- * 호출어: Vosk 한국어 소형 모델 (브라우저 안, 오프라인)
+ * 호출어: sherpa-onnx 한국어 스트리밍 모델 (기본) 또는 Vosk 소형 모델 (브라우저 안, 오프라인)
  * 대화:   Gemini Live API (호출어가 인식된 뒤에만 연결·전송)
  */
 'use strict';
 
-const APP_VERSION = '1.3.4';
+const APP_VERSION = '1.4.0';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
+// 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
+const KO_CACHE = 'voice-ai-ko';
+const KO_FILES = [
+  { key: 'encoder', name: 'encoder.onnx', parts: ['encoder.onnx.part0', 'encoder.onnx.part1', 'encoder.onnx.part2'], size: 126968852 },
+  { key: 'decoder', name: 'decoder.onnx', parts: ['decoder.onnx'], size: 2844692 },
+  { key: 'joiner', name: 'joiner.onnx', parts: ['joiner.onnx'], size: 2581421 },
+  { key: 'tokens', name: 'tokens.txt', parts: ['tokens.txt'], size: 60246 },
+];
+const koUrl = (n) => new URL('ko-model/' + n, location.href).href;
 const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 const LIVE_MODELS = [
   ['gemini-3.1-flash-live-preview', 'Gemini 3.1 Flash Live (무료 등급 확인됨, 기본)'],
@@ -23,7 +32,7 @@ const DEFAULTS = {
   wakeKid: '별아', wakeKidAlt: '벼라, 별 아', wakeAdult: '별이 어른 모드', wakeAdultAlt: '',
   grammar: true, aiName: '별이', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
-  silence: 12, night: '', pin: '', modelId: '', lite: false, wakeSens: 'mid',
+  silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid',
   homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
@@ -120,7 +129,8 @@ function onMic(f32) {
   audio.inLevel = audio.inLevel * 0.6 + Math.sqrt(sum / f32.length) * 0.4;
   const sink = audio.sink;
   if (sink === 'vosk' || sink === 'test') {
-    // 호출어 감지: 태블릿 안의 Vosk 로만 전달됩니다 (네트워크 전송 없음)
+    // 호출어 감지: 태블릿 안의 인식기로만 전달됩니다 (네트워크 전송 없음)
+    if (wake.worker) { if (wake.rec) wake.worker.postMessage({ cmd: 'audio', pcm: f32, t: Date.now() }, [f32.buffer]); return; }
     voskBuf.push(f32); voskLen += f32.length;
     if (voskLen >= 4096 && wake.rec) {
       const all = new Float32Array(voskLen); let o = 0;
@@ -260,6 +270,40 @@ async function installModel(zipBlob) {
   refreshVocabNote();
 }
 
+/* ------------------------------------------------------------------ 정확한 한국어 모델 설치 */
+async function koInstalled() {
+  if (!S.koReady || !('caches' in window)) return false;
+  try {
+    const c = await caches.open(KO_CACHE);
+    for (const f of KO_FILES) if (!(await c.match(koUrl(f.name)))) return false;
+    return true;
+  } catch (e) { return false; }
+}
+
+async function installKo(onProgress) {
+  const total = KO_FILES.reduce((a, f) => a + f.size, 0); let got = 0;
+  const c = await caches.open(KO_CACHE);
+  S.koReady = false; store.set(S);
+  for (const f of KO_FILES) {
+    const blobs = [];
+    for (const part of f.parts) {
+      let r;
+      for (let tries = 0; ; tries++) { // 와이파이가 잠깐 끊겨도 다시 시도
+        try { r = await fetch(koUrl(part), { cache: 'no-store' }); if (r.ok) break; throw new Error('HTTP ' + r.status); }
+        catch (e) { if (tries >= 3) throw new Error('내려받기 실패 (' + e.message + ')'); await new Promise((res) => setTimeout(res, 2000 * (tries + 1))); }
+      }
+      const reader = r.body.getReader(); const chunks = [];
+      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onProgress(Math.min(got / total, 1)); }
+      blobs.push(new Blob(chunks));
+    }
+    const blob = new Blob(blobs);
+    if (blob.size !== f.size) throw new Error('파일 크기가 맞지 않아요 (' + f.name + '). 다시 받아 주세요.');
+    await c.put(koUrl(f.name), new Response(blob, { headers: { 'Content-Type': 'application/octet-stream' } }));
+  }
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
+  S.koReady = true; store.set(S);
+}
+
 /* ------------------------------------------------------------------ 호출어 감지 */
 // 한글을 자모로 풀어 비교 (된소리는 예사소리로: 쑤→수). 음성 인식이 한두 소리를 틀려도 호출어를 찾기 위함
 function jamo(t) {
@@ -291,12 +335,41 @@ const norm = (t) => (t || '').replace(/\[unk\]/g, '').replace(/[^\p{L}\p{N}]/gu,
 const splitList = (t) => (t || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean);
 
 const wake = {
-  model: null, rec: null, vocab: null, loading: null, onDetect: null, onText: null, lastText: '',
+  model: null, rec: null, vocab: null, loading: null, onDetect: null, onText: null, lastText: '', worker: null,
+  get kind() { return this.worker ? 'ko' : this.model ? 'vosk' : null; },
+
+  // 정확한 한국어 모델(워커)을 불러옴
+  loadKo() {
+    return new Promise((resolve, reject) => {
+      const w = new Worker('sherpa/kws-worker.js');
+      const to = setTimeout(() => { w.terminate(); reject(new Error('모델 불러오기 시간 초과')); }, 240000);
+      w.onerror = (e) => { clearTimeout(to); w.terminate(); reject(new Error('인식기를 시작하지 못했어요: ' + (e.message || '알 수 없음'))); };
+      w.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'ready') {
+          clearTimeout(to);
+          w.onmessage = (ev) => this.onWorker(ev.data);
+          w.onerror = (ev) => console.warn('kws worker', ev.message);
+          this.worker = w; resolve({ kind: 'ko' });
+        } else if (m.type === 'error') {
+          clearTimeout(to); w.terminate();
+          reject(new Error('모델 오류: ' + m.msg + ' (저장 공간·메모리가 부족하거나 모델이 손상됐을 수 있어요. 설정에서 다시 받아 보세요)'));
+        }
+      };
+      const files = {}; for (const f of KO_FILES) files[f.key] = koUrl(f.name);
+      w.postMessage({ cmd: 'init', cache: KO_CACHE, files });
+    });
+  },
+  onWorker(m) {
+    if (m.type === 'text' && this.rec && this.rec.ko) this.rec.handle(m.text, m.final);
+    else if (m.type === 'error') console.warn('kws', m.msg);
+  },
 
   async load() {
     if (this.model) return this.model;
     if (this.loading) return this.loading;
     this.loading = (async () => {
+      if (await koInstalled()) { this.model = await this.loadKo(); this.vocab = null; return this.model; }
       if (!window.Vosk) throw new Error('Vosk 라이브러리를 불러오지 못했어요 (인터넷 연결 확인)');
       if (!navigator.serviceWorker || !navigator.serviceWorker.controller) throw new Error('앱 준비 중이에요. 화면을 새로고침해 주세요.');
       const m = await new Promise((resolve, reject) => {
@@ -313,7 +386,9 @@ const wake = {
   },
   async unload() {
     this.stop();
+    if (this.worker) { this.worker.terminate(); this.worker = null; this.model = null; }
     if (this.model) { try { this.model.terminate(); } catch (e) {} this.model = null; }
+    this.vocab = null;
   },
   async loadVocab() {
     try {
@@ -378,6 +453,17 @@ const wake = {
   start() {
     this.stop();
     if (!this.model) return;
+    if (this.worker) {
+      const rec = { ko: true };
+      rec.handle = (text, final) => {
+        if (this.rec !== rec) return;
+        if (this.onText) this.onText(text, final);
+        const who = this.check(text);
+        if (who && this.onDetect) { const cb = this.onDetect; this.stop(); cb(who); }
+      };
+      this.worker.postMessage({ cmd: 'reset' });
+      this.rec = rec; return;
+    }
     const g = this.grammar();
     const rec = g ? new this.model.KaldiRecognizer(16000, g) : new this.model.KaldiRecognizer(16000);
     const handle = (text, final) => {
@@ -391,7 +477,10 @@ const wake = {
     this.rec = rec; voskBuf = []; voskLen = 0;
   },
   stop() {
-    if (this.rec) { const r = this.rec; this.rec = null; try { r.remove(); } catch (e) {} }
+    if (this.rec) {
+      const r = this.rec; this.rec = null;
+      if (r.ko) { if (this.worker) this.worker.postMessage({ cmd: 'reset' }); } else { try { r.remove(); } catch (e) {} }
+    }
   },
 };
 
@@ -820,7 +909,7 @@ $('holoIdle').addEventListener('click', (e) => { e.stopPropagation(); goFullscre
 
 /* ------------------------------------------------------------------ 시작 */
 async function boot() {
-  const hasModel = await modelInstalled();
+  const hasModel = (await koInstalled()) || (await modelInstalled());
   if (!hasModel || !S.apiKey) {
     $('startMsg').textContent = '처음 설정이 필요해요. 호출어 모델 설치와 Gemini API 키 입력을 해 주세요.';
     $('startBtn').textContent = '설정하기';
@@ -838,7 +927,7 @@ async function startApp() {
   try {
     $('startMsg').textContent = '마이크 켜는 중…';
     await startAudio();
-    $('startMsg').textContent = '호출어 모델 불러오는 중… (처음 한 번은 1~3분 걸려요)';
+    $('startMsg').textContent = '호출어 모델 불러오는 중… (30초~3분 걸려요)';
     await wake.load();
     wake.onDetect = (who) => startTalk(who);
     wake.onText = null;
@@ -875,12 +964,17 @@ function readSettings() {
   return n;
 }
 async function refreshModelStatus() {
+  const ko = await koInstalled(), kst = $('koStatus');
+  if (ko) { kst.className = 'note ok'; kst.textContent = '설치됨 ✓ 이 모델로 호출어를 들어요. (다시 받으려면 아래 버튼)'; $('koBar').style.width = '100%'; }
+  else { kst.className = 'note warn'; kst.textContent = '아직 설치되지 않았어요. 호출어를 잘 알아들으려면 이 모델을 받아 주세요.'; $('koBar').style.width = '0'; }
+  $('grammarRow').style.display = ko ? 'none' : '';
   const st = $('modelStatus');
   if (await modelInstalled()) { st.className = 'note ok'; st.textContent = '설치됨 ✓ (다시 받으려면 아래 버튼)'; $('modelBar').style.width = '100%'; }
   else { st.className = 'note warn'; st.textContent = '아직 설치되지 않았어요.'; $('modelBar').style.width = '0'; }
 }
 function refreshVocabNote() {
   const el = $('vocabNote');
+  if (wake.kind === 'ko' || S.koReady) { el.className = 'note'; el.textContent = '정확한 한국어 모델은 어떤 말이든 받아 적으므로 호출어를 자유롭게 정할 수 있어요. 두세 글자 이상의 흔하지 않은 말이 잘 돼요.'; return; }
   if (!wake.vocab) { el.className = 'note'; el.textContent = '모델을 설치하면 호출어가 모델 사전에 있는지 확인해 드려요.'; return; }
   const tmp = S; S = readSettings();
   const f = wake.forms(), bad = [...f.kid, ...f.adult].filter((p) => !wake.segment(p));
@@ -958,6 +1052,20 @@ $('modelDl').onclick = async () => {
     $('modelStatus').className = 'note bad';
     $('modelStatus').textContent = '실패: ' + e.message + ' — 크롬으로 아래 주소의 zip을 직접 내려받은 뒤 "zip 파일 선택"을 눌러 주세요: ' + MODEL_SRC;
   } finally { $('modelDl').disabled = false; }
+};
+$('koDl').onclick = async () => {
+  $('koDl').disabled = true; const st = $('koStatus');
+  try {
+    stopTest(); await wake.unload();
+    st.className = 'note'; st.textContent = '내려받는 중… (와이파이에서 몇 분 걸려요, 화면을 끄지 마세요)';
+    await installKo((p) => { $('koBar').style.width = (p * 100).toFixed(0) + '%'; st.textContent = '내려받는 중… ' + (p * 100).toFixed(0) + '% (화면을 끄지 마세요)'; });
+    st.textContent = '모델 불러오는 중… (처음엔 30초쯤 걸려요)';
+    await wake.load();
+    await refreshModelStatus(); refreshVocabNote();
+    st.className = 'note ok'; st.textContent = '설치 완료! 이제 이 모델로 호출어를 들어요. 아래 "호출어 테스트"로 확인해 보세요.';
+  } catch (e) {
+    st.className = 'note bad'; st.textContent = '실패: ' + e.message;
+  } finally { $('koDl').disabled = false; }
 };
 $('modelFileBtn').onclick = () => $('modelFile').click();
 $('modelFile').onchange = async () => {

@@ -1,7 +1,8 @@
 /* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
-const APP_CACHE = 'voice-ai-app-v7';
+const APP_CACHE = 'voice-ai-app-v8';
 const MODEL_CACHE = 'voice-ai-model';
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'sherpa/kws-worker.js', 'sherpa/pathshim.js', 'sherpa/sherpa-onnx-asr.js', 'sherpa/sherpa-onnx-wasm-nodejs.js', 'sherpa/sherpa-onnx-wasm-nodejs.wasm'];
 const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
 
 self.addEventListener('install', (e) => {
@@ -25,6 +26,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // 정확한 한국어 모델 원본: 설치할 때 한 번만 받음 (앱 캐시에 중복 저장하지 않음)
+  if (url.origin === location.origin && url.pathname.includes('/ko-model/')) return;
 
   // 호출어 모델: 태블릿에 저장된 파일만 제공
   if (url.origin === location.origin && url.pathname.includes('/model/')) {

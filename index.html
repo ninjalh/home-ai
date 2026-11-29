@@ -87,6 +87,8 @@
   #settings h2 { font-size: 26px; font-weight: 600; margin: 8px 0 18px; display: flex; justify-content: space-between; align-items: center; }
   #settings h3 { font-size: 17px; margin: 28px 0 10px; color: var(--accent); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  details.card summary { cursor: pointer; color: var(--dim, #9ab); padding: 2px 0; }
+  details.card[open] summary { margin-bottom: 8px; }
   label { display: block; font-size: 15px; color: var(--dim); margin: 12px 0 6px; }
   label:first-child { margin-top: 0; }
   input, select, textarea { width: 100%; font: inherit; font-size: 17px; color: var(--fg); background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
@@ -141,6 +143,16 @@
 
     <h3>1. 호출어 인식 모델 (태블릿 안에서만 동작)</h3>
     <div class="card">
+      <b>정확한 한국어 모델 (권장)</b>
+      <div id="koStatus" class="note">확인 중…</div>
+      <div class="bar"><i id="koBar"></i></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="koDl">정확한 모델 받기 (약 130MB)</button>
+      </div>
+      <div class="note">한국어 대화 녹음으로 학습한 음성 인식 모델(sherpa-onnx)을 한 번만 받아 태블릿에 저장합니다. 호출어를 듣는 동안에도 소리는 태블릿 밖으로 나가지 않아요. 와이파이에서 받으세요.</div>
+    </div>
+    <details class="card">
+      <summary>예전 가벼운 모델 (Vosk, 정확도가 낮음)</summary>
       <div id="modelStatus" class="note">확인 중…</div>
       <div class="bar"><i id="modelBar"></i></div>
       <div class="row" style="margin-top:12px">
@@ -148,8 +160,8 @@
         <button class="btn" id="modelFileBtn">내려받은 zip 파일 선택</button>
         <input type="file" id="modelFile" accept=".zip,application/zip" hidden>
       </div>
-      <div class="note">한국어 Vosk 소형 모델(vosk-model-small-ko-0.22)을 한 번만 받아 태블릿에 저장합니다. 와이파이에서 받으세요.</div>
-    </div>
+      <div class="note">정확한 모델이 설치돼 있으면 그 모델을 먼저 써요. 이 모델은 예전 설치를 위해 남겨 둔 것이에요.</div>
+    </details>
 
     <h3>2. 호출어</h3>
     <div class="card">
@@ -161,7 +173,7 @@
       <input id="s_wakeAdult" placeholder="예: 별이 어른 모드">
       <label>부모 모드 비슷하게 들리는 말 (선택)</label>
       <input id="s_wakeAdultAlt" placeholder="">
-      <label class="check"><input type="checkbox" id="s_grammar"> 호출어 집중 인식 (오인식이 줄어듭니다. 잘 안 되면 꺼보세요)</label>
+      <label class="check" id="grammarRow"><input type="checkbox" id="s_grammar"> 호출어 집중 인식 (오인식이 줄어듭니다. 잘 안 되면 꺼보세요)</label>
       <label>호출어 민감도 (못 알아들으면 높게, 혼자 자꾸 켜지면 낮게)</label>
       <select id="s_wakeSens"><option value="low">낮음 (정확히 같을 때만)</option><option value="mid">보통 (한 소리 정도 틀려도 인정)</option><option value="high">높음 (두 소리 정도 틀려도 인정)</option></select>
       <div id="vocabNote" class="note"></div>

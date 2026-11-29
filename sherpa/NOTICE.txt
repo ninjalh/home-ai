@@ -1,0 +1,11 @@
+sherpa-onnx-wasm-nodejs.js / .wasm / sherpa-onnx-asr.js
+  From the npm package sherpa-onnx 2.0.3 (https://github.com/k2-fsa/sherpa-onnx), Apache License 2.0.
+  sherpa-onnx-wasm-nodejs.js is patched so it runs in a browser Web Worker
+  (the NODERAWFS block only runs under Node.js). pathshim.js supplies the small
+  'path' module the build expects. kws-worker.js is part of this app.
+
+../ko-model/
+  sherpa-onnx-streaming-zipformer-korean-2024-06-16 (int8), from
+  https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+  The encoder is split into parts because GitHub limits single files to 100 MB;
+  the app joins them back together when it installs the model.
