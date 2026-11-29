@@ -146,6 +146,19 @@
   <div class="wrap">
     <h2>설정 <button class="btn primary" id="saveBtn">저장하고 닫기</button></h2>
 
+    <h3>부르는 방법</h3>
+    <div class="card">
+      <select id="s_trigger">
+        <option value="clap">손뼉 두 번 또는 화면 누르기 (추천)</option>
+        <option value="tap">화면 누르기만</option>
+        <option value="voice">호출어 (음성, 아래 1·2번 설정 필요)</option>
+      </select>
+      <div class="note">화면을 짧게 누르면 아이 모드, 2초 길게 누르면 부모 모드예요 (PIN을 정했다면 PIN 확인). 손뼉 소리는 태블릿 안에서 소리 크기로만 알아채고, 밖으로 보내지 않아요.</div>
+      <label>손뼉 민감도 (잘 못 알아채면 높게, 혼자 켜지면 낮게)</label>
+      <select id="s_clapSens"><option value="low">낮음 (크게 쳐야 함)</option><option value="mid">보통</option><option value="high">높음 (멀리서도)</option></select>
+      <div class="row" style="margin-top:8px"><button class="btn" id="clapTest">손뼉 테스트</button><div class="hear" id="clapHear"></div></div>
+    </div>
+
     <h3>1. 호출어 인식 모델 (태블릿 안에서만 동작)</h3>
     <div class="card">
       <b>정확한 한국어 모델 (권장)</b>
@@ -262,6 +275,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.5.0" defer></script>
+<script src="app.js?v=1.6.0" defer></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -32,7 +32,7 @@ const DEFAULTS = {
   wakeKid: '별아', wakeKidAlt: '벼라, 별 아', wakeAdult: '별이 어른 모드', wakeAdultAlt: '',
   grammar: true, aiName: '별이', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
-  silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid',
+  silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
   homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
@@ -163,6 +163,7 @@ function onMic(f32) {
   audio.inLevel = audio.inLevel * 0.6 + Math.sqrt(sum / f32.length) * 0.4;
   const sink = audio.sink;
   if (rec5) { rec5.push(f32.slice(0)); rec5n += f32.length; if (rec5n >= 16000 * 6) finishRec5(); }
+  if (sink === 'clap') { if (clapDet) clapDet.push(f32); return; }
   if (sink === 'vosk' || sink === 'test') {
     // 호출어 감지: 태블릿 안의 인식기로만 전달됩니다 (네트워크 전송 없음)
     if (wake.worker) { if (wake.rec) wake.worker.postMessage({ cmd: 'audio', pcm: f32, t: Date.now() }, [f32.buffer]); return; }
@@ -304,6 +305,45 @@ async function installModel(zipBlob) {
   bar.style.width = '100%';
   refreshVocabNote();
 }
+
+/* ------------------------------------------------------------------ 손뼉 두 번으로 부르기 (태블릿 안에서 소리 크기만 봄) */
+// 손뼉 감지기: 10ms 단위 소리 크기로 '갑자기 커졌다가 금방 작아지는 소리'를 찾고, 두 번이 0.15~0.9초 간격이면 신호
+function makeClap(opts = {}) {
+  const F = 160; // 10ms
+  const k = opts.k || 5, minAbs = opts.minAbs || 0.01, jump = opts.jump || 2.5, hfMin = opts.hfMin || 0.6;
+  let bg = 0.002, prev = 0, frame = 0, buf = new Float32Array(F), n = 0, last = 0;
+  let cand = null;           // {t, peak, frames}
+  let lastClap = -1e9, firstClap = null;
+  const out = [];
+  function onFrame(e, hf) {
+    frame++;
+    const t = frame * 10;
+    if (cand) {
+      cand.frames++;
+      if (e > cand.peak) cand.peak = e;
+      // 손뼉: 120ms 안에 최고점의 25% 아래로 떨어져야 함
+      if (e < cand.peak * 0.3) { const c = cand; cand = null; if (c.frames <= 20) clap(c.t); }
+      else if (cand.frames > 20) cand = null;
+    } else if (e > Math.max(minAbs, bg * k) && e > prev * jump && hf > hfMin && t - lastClap > 120) {
+      cand = { t, peak: e, frames: 0 };
+    }
+    if (!cand) bg = e < bg ? bg * 0.8 + e * 0.2 : bg * 0.995 + e * 0.005;
+    prev = e;
+  }
+  function clap(t) {
+    lastClap = t;
+    if (firstClap != null && t - firstClap >= 150 && t - firstClap <= 900) { firstClap = null; out.push(t); if (opts.onDouble) opts.onDouble(t); }
+    else firstClap = t;
+  }
+  return {
+    push(pcm) { for (let i = 0; i < pcm.length; i++) { buf[n++] = pcm[i]; if (n === F) { let s = 0, d = 0; for (let j = 0; j < F; j++) { s += buf[j] * buf[j]; const x = buf[j] - (j ? buf[j - 1] : last); d += x * x; } last = buf[F - 1]; onFrame(Math.sqrt(s / F), d / (s + 1e-12)); n = 0; } } },
+    out, get bg() { return bg; },
+  };
+}
+const CLAP_SENS = { low: { k: 8, minAbs: 0.03 }, mid: { k: 5, minAbs: 0.01 }, high: { k: 4, minAbs: 0.005 } };
+let clapDet = null, clapCb = null;
+function startClap(cb) { clapCb = cb; clapDet = makeClap(Object.assign({}, CLAP_SENS[S.clapSens] || CLAP_SENS.mid, { onDouble: () => { if (clapCb) clapCb(); } })); }
+function stopClap() { clapDet = null; clapCb = null; }
 
 /* ------------------------------------------------------------------ 정확한 한국어 모델 설치 */
 async function koInstalled() {
@@ -738,9 +778,14 @@ function setTalkState(cls, text) {
 
 function goIdle() {
   show('idle'); idleHint();
-  audio.sink = null; setMic(false);
-  if (wake.model) { wake.start(); audio.sink = 'vosk'; corner('ok', wake.kind === 'ko' ? '호출어 기다리는 중 · 태블릿 안에서만 처리' : '호출어 기다리는 중 · 예전 모델 (설정에서 정확한 모델을 받아 주세요)'); }
-  else corner('warn', '호출어 모델 없음');
+  audio.sink = null; setMic(false); stopClap(); wake.stop();
+  if (S.trigger === 'voice') {
+    if (wake.model) { wake.start(); audio.sink = 'vosk'; corner('ok', wake.kind === 'ko' ? '호출어 기다리는 중 · 태블릿 안에서만 처리' : '호출어 기다리는 중 · 예전 모델 (설정에서 정확한 모델을 받아 주세요)'); }
+    else corner('warn', '호출어 모델 없음 · 화면을 눌러 부르세요');
+  } else if (S.trigger === 'clap' && audio.ctx) {
+    startClap(() => startTalk('kid')); audio.sink = 'clap';
+    corner('ok', '손뼉 두 번 또는 화면을 눌러 부르세요');
+  } else corner('ok', '화면을 눌러 부르세요');
 }
 
 async function startTalk(mode) {
@@ -750,7 +795,7 @@ async function startTalk(mode) {
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
-  setMic(true);
+  setMic(true); stopClap(); wake.stop();
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
   try {
@@ -945,15 +990,30 @@ document.addEventListener('visibilitychange', async () => {
     if (audio.ctx) { try { await audio.ctx.resume(); await audio.outCtx.resume(); } catch (e) {} }
   } else if (talk.active) endTalk(false);
 });
-$('idle').addEventListener('click', () => { if (current === 'idle') show('idle'); goFullscreen(); keepAwake(); });
-// 호출어 대신 홀로그램을 눌러도 대화 시작 (아이 모드)
-$('holoIdle').addEventListener('click', (e) => { e.stopPropagation(); goFullscreen(); keepAwake(); if (current === 'idle' && wake.model) { wake.stop(); startTalk('kid'); } });
+// 대기 화면 아무 곳이나 짧게 누르면 아이 모드, 2초 길게 누르면 부모 모드 (PIN 이 있으면 PIN 확인)
+let idleHold = null, idleLong = false;
+$('idle').addEventListener('pointerdown', () => {
+  idleLong = false; clearTimeout(idleHold);
+  idleHold = setTimeout(() => { idleLong = true; if (current === 'idle' && audio.ctx) askParent(); }, 2000);
+});
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('idle').addEventListener(ev, () => clearTimeout(idleHold));
+$('idle').addEventListener('contextmenu', (e) => e.preventDefault());
+$('idle').addEventListener('click', () => {
+  goFullscreen(); keepAwake();
+  if (idleLong || current !== 'idle') return;
+  if (audio.ctx) startTalk('kid'); else show('idle');
+});
+function askParent() {
+  if (!S.pin) { startTalk('adult'); return; }
+  audio.sink = null; stopClap(); wake.stop(); pinFor = 'parent';
+  show('pin'); $('pinInput').value = ''; setTimeout(() => $('pinInput').focus(), 50);
+}
 
 /* ------------------------------------------------------------------ 시작 */
 async function boot() {
-  const hasModel = (await koInstalled()) || (await modelInstalled());
+  const hasModel = S.trigger !== 'voice' || (await koInstalled()) || (await modelInstalled());
   if (!hasModel || !S.apiKey) {
-    $('startMsg').textContent = '처음 설정이 필요해요. 호출어 모델 설치와 Gemini API 키 입력을 해 주세요.';
+    $('startMsg').textContent = S.apiKey ? '호출어 모델이 필요해요. 설정에서 모델을 받거나, 부르는 방법을 손뼉·터치로 바꿔 주세요.' : '처음 설정이 필요해요. Gemini API 키를 넣어 주세요.';
     $('startBtn').textContent = '설정하기';
     $('startBtn').onclick = () => openSettings(true);
   } else {
@@ -969,8 +1029,7 @@ async function startApp() {
   try {
     $('startMsg').textContent = '마이크 켜는 중…';
     await startAudio();
-    $('startMsg').textContent = '호출어 모델 불러오는 중… (30초~3분 걸려요)';
-    await wake.load();
+    if (S.trigger === 'voice') { $('startMsg').textContent = '호출어 모델 불러오는 중… (30초~3분 걸려요)'; await wake.load(); }
     wake.onDetect = (who) => startTalk(who);
     wake.onText = null;
     goIdle();
@@ -981,7 +1040,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -1074,15 +1133,16 @@ function stopTest() {
 
 function openSettings(firstRun) {
   if (talk.active) endTalk(false);
-  audio.sink = null; wake.stop();
+  audio.sink = null; wake.stop(); stopClap();
   S = store.get(); fillSettings(); refreshModelStatus(); refreshVocabNote();
   show('settings'); $('settings').scrollTop = 0;
   $('settings').dataset.first = firstRun ? '1' : '';
 }
 async function closeSettings() {
-  stopTest();
+  stopTest(); if (clapTesting) $('clapTest').click();
   S = readSettings(); store.set(S); applyLite();
-  if (audio.ctx && wake.model) { wake.onDetect = (who) => startTalk(who); goIdle(); }
+  if (S.trigger === 'voice' && audio.ctx && !wake.model) { try { await wake.load(); } catch (e) { toast(e.message); } }
+  if (audio.ctx) { wake.onDetect = (who) => startTalk(who); goIdle(); }
   else { show('start'); boot(); }
 }
 
@@ -1092,6 +1152,15 @@ $('keyShow').onclick = () => { const i = $('s_apiKey'); i.type = i.type === 'pas
 for (const id of ['s_wakeKid', 's_wakeKidAlt', 's_wakeAdult', 's_wakeAdultAlt']) $(id).addEventListener('input', refreshVocabNote);
 $('s_grammar').onchange = $('s_wakeSens').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
 $('testBtn').onclick = toggleTest;
+let clapTesting = false, clapCount = 0;
+$('clapTest').onclick = async () => {
+  if (clapTesting) { clapTesting = false; stopClap(); if (audio.sink === 'clap') audio.sink = null; $('clapTest').textContent = '손뼉 테스트'; $('clapHear').textContent = ''; return; }
+  try { await startAudio(); await setMic(false); } catch (e) { toast('마이크를 켜지 못했어요'); return; }
+  stopTest(); S = readSettings(); clapTesting = true; clapCount = 0; $('clapTest').textContent = '테스트 중지';
+  $('clapHear').textContent = '손뼉을 짝짝 두 번 쳐 보세요';
+  startClap(() => { clapCount++; chime(true); $('clapHear').textContent = '✓ 손뼉 두 번 인식! (' + clapCount + '번째)'; });
+  audio.sink = 'clap';
+};
 $('recBtn').onclick = async () => {
   try { await startAudio(); } catch (e) { toast('마이크를 켜지 못했어요'); return; }
   rec5 = []; rec5n = 0; $('recBtn').disabled = true; $('recBtn').textContent = '녹음 중… "지지야"라고 두세 번 불러 주세요';
@@ -1160,12 +1229,16 @@ $('gear').addEventListener('pointerdown', () => {
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('gear').addEventListener(ev, () => { clearTimeout(holdTimer); $('gear').classList.remove('hold'); });
 $('gear').addEventListener('contextmenu', (e) => e.preventDefault());
 
+let pinFor = 'settings';
 function askPin() {
   if (!S.pin) { openSettings(false); return; }
-  audio.sink = null; wake.stop();
+  audio.sink = null; wake.stop(); stopClap(); pinFor = 'settings';
   show('pin'); $('pinInput').value = ''; setTimeout(() => $('pinInput').focus(), 50);
 }
-$('pinOk').onclick = () => { if ($('pinInput').value === S.pin) openSettings(false); else { toast('PIN이 달라요'); goIdle(); } };
+$('pinOk').onclick = () => {
+  if ($('pinInput').value !== S.pin) { toast('PIN이 달라요'); goIdle(); return; }
+  if (pinFor === 'parent') startTalk('adult'); else openSettings(false);
+};
 $('pinCancel').onclick = goIdle;
 $('endBtn').onclick = () => endTalk(true);
 
