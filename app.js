@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -750,6 +750,43 @@ function editDist(a, b) {
   return d[a.length][b.length];
 }
 
+/* ------------------------------------------------------------------ 기억 메모 ("기억해 둬") : 태블릿 안에만 저장 */
+const memos = {
+  KEY: 'voiceai.memos',
+  all() { try { return JSON.parse(localStorage.getItem(this.KEY) || '[]'); } catch (e) { return []; } },
+  save(list) { try { localStorage.setItem(this.KEY, JSON.stringify(list.slice(-200))); } catch (e) {} },
+  today() { const d = new Date(); return d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }); },
+  tools() {
+    return [
+      { name: 'remember', description: '사용자가 "기억해 둬", "메모해 둬"라고 한 내용을 태블릿에 저장한다. 날짜는 "오늘", "내일" 대신 실제 날짜로 바꿔서 한 문장으로 저장한다.',
+        parameters: { type: 'OBJECT', properties: { text: { type: 'STRING', description: '기억할 내용 한 문장' } }, required: ['text'] } },
+      { name: 'recall', description: '전에 기억해 둔 메모를 모두 가져온다. 사용자가 전에 말해 둔 것을 묻거나("두부 유통기한 언제야?", "뭐 기억해 뒀어?") 그럴 수 있을 때 먼저 호출한다.' },
+      { name: 'forget', description: '기억해 둔 메모를 지운다. recall 로 받은 번호(id)를 넣는다.',
+        parameters: { type: 'OBJECT', properties: { id: { type: 'NUMBER', description: '지울 메모 번호' } }, required: ['id'] } },
+    ];
+  },
+  has: (name) => name === 'remember' || name === 'recall' || name === 'forget',
+  call(name, args) {
+    const list = this.all();
+    if (name === 'remember') {
+      const text = String(args.text || '').trim();
+      if (!text) return Promise.resolve({ ok: false, message: '기억할 내용이 비어 있어요' });
+      const id = list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      list.push({ id, text, at: Date.now() }); this.save(list);
+      return Promise.resolve({ ok: true, id, message: '기억했어요' });
+    }
+    if (name === 'recall') {
+      return Promise.resolve({ ok: true, today: this.today(), memos: list.map((m) => ({ id: m.id, text: m.text, saved: new Date(m.at).toLocaleDateString('ko-KR') })) });
+    }
+    if (name === 'forget') {
+      const n = list.filter((m) => m.id !== Number(args.id));
+      if (n.length === list.length) return Promise.resolve({ ok: false, message: '그 번호의 메모가 없어요' });
+      this.save(n); return Promise.resolve({ ok: true, message: '지웠어요' });
+    }
+    return Promise.resolve({ ok: false });
+  },
+};
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -759,6 +796,7 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  common.push('오늘은 ' + memos.today() + '이야. 사용자가 "기억해 둬", "메모해 줘"라고 하면 remember 도구로 저장하고 짧게 "기억했어요"라고 말해. 전에 말해 둔 것을 물으면 recall 로 찾아서 알려 줘. 유통기한처럼 날짜가 있으면 오늘 날짜와 비교해서 며칠 남았는지도 알려 줘. 다 쓴 것이나 지워 달라는 것은 forget 으로 지워.');
   if (phones.on()) common.push('누가 "OO 폰 찾아줘", "내 핸드폰 어디 있어"처럼 휴대폰을 찾으면 find_phone 도구로 그 폰을 울려. 누구 폰인지 모르면 누구 폰인지 한 번만 물어봐. 폰 주인 이름은 도구에만 넣고 대답에서는 되도록 "폰"이라고만 말해.');
   if (music.on()) common.push('사용자가 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
   if (bt.on()) common.push('사용자가 블루투스 스피커나 이어폰 같은 기기를 연결하거나 끊어 달라고 하면 bluetooth_connect, bluetooth_disconnect 도구를 써. 이름이 정확하지 않아도 목록에서 가장 비슷한 기기를 골라. 결과 메시지를 짧게 그대로 알려 줘.');
@@ -812,7 +850,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools(), memos.tools()) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -863,7 +901,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        (phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
+        (memos.has(fc.name) ? memos.call(fc.name, fc.args || {}) : phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });
@@ -1271,6 +1309,7 @@ function fillSettings() {
   if (!known) $('s_modelCustom').value = S.model;
   $('s_modelCustom').style.display = $('s_modelSel').value === 'custom' ? '' : 'none';
   renderPhones(S.phones || []);
+  renderMemos();
   $('aboutNote').textContent = `버전 ${APP_VERSION} · 호출어 전에는 마이크 소리가 태블릿 밖으로 나가지 않습니다. 호출어가 인식된 뒤의 소리만 Gemini로 전송됩니다.`;
 }
 function readSettings() {
@@ -1532,3 +1571,19 @@ function addPhoneRow(name) {
   return inp;
 }
 if ($('phoneAdd')) $('phoneAdd').onclick = () => { addPhoneRow('').focus(); $('phoneNote').textContent = ''; };
+
+/* 설정: 기억한 메모 보기·삭제 */
+function renderMemos() {
+  const box = $('memoList'); if (!box) return;
+  const list = memos.all(); box.innerHTML = '';
+  $('memoNote').textContent = list.length ? '' : '아직 기억한 메모가 없어요. 대화 중에 "기억해 둬"라고 말해 보세요.';
+  for (const m of list.slice().reverse()) {
+    const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+    const t = document.createElement('div'); t.style.flex = '1'; t.textContent = m.text;
+    const d = document.createElement('span'); d.className = 'note'; d.textContent = new Date(m.at).toLocaleDateString('ko-KR');
+    const del = document.createElement('button'); del.className = 'btn'; del.textContent = '삭제';
+    del.onclick = () => { memos.save(memos.all().filter((x) => x.id !== m.id)); renderMemos(); };
+    row.append(t, d, del); box.appendChild(row);
+  }
+}
+if ($('memoClear')) $('memoClear').onclick = () => { if (memos.all().length && confirm('기억한 메모를 모두 지울까요?')) { memos.save([]); renderMemos(); } };
