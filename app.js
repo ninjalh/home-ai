@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -963,13 +963,23 @@ function readSettings() {
   if (!n.wakeKid) n.wakeKid = DEFAULTS.wakeKid;
   return n;
 }
+// 저장소 확인이 멈추면 기다리지 않고 넘어감
+const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise((res) => setTimeout(() => res(fallback), ms))]);
 async function refreshModelStatus() {
-  const ko = await koInstalled(), kst = $('koStatus');
+  try { await refreshModelStatusInner(); }
+  catch (e) {
+    for (const id of ['koStatus', 'modelStatus']) { const el = $(id); if (el && /확인 중/.test(el.textContent)) { el.className = 'note warn'; el.textContent = '설치 여부를 확인하지 못했어요 (' + e.message + '). 아래 버튼으로 받을 수 있어요.'; } }
+  }
+}
+async function refreshModelStatusInner() {
+  const kst = $('koStatus');
+  const ko = await withTimeout(koInstalled(), 8000, null);
+  if (ko === null) throw new Error('저장소 응답 없음');
   if (ko) { kst.className = 'note ok'; kst.textContent = '설치됨 ✓ 이 모델로 호출어를 들어요. (다시 받으려면 아래 버튼)'; $('koBar').style.width = '100%'; }
   else { kst.className = 'note warn'; kst.textContent = '아직 설치되지 않았어요. 호출어를 잘 알아들으려면 이 모델을 받아 주세요.'; $('koBar').style.width = '0'; }
   $('grammarRow').style.display = ko ? 'none' : '';
   const st = $('modelStatus');
-  if (await modelInstalled()) { st.className = 'note ok'; st.textContent = '설치됨 ✓ (다시 받으려면 아래 버튼)'; $('modelBar').style.width = '100%'; }
+  if (await withTimeout(modelInstalled(), 8000, false)) { st.className = 'note ok'; st.textContent = '설치됨 ✓ (다시 받으려면 아래 버튼)'; $('modelBar').style.width = '100%'; }
   else { st.className = 'note warn'; st.textContent = '아직 설치되지 않았어요.'; $('modelBar').style.width = '0'; }
 }
 function refreshVocabNote() {
@@ -1115,6 +1125,9 @@ if ('serviceWorker' in navigator) {
 }
 $('verLabel').textContent = 'v' + APP_VERSION;
 $('verLabel').onclick = () => { if ($('verLabel').classList.contains('update')) location.reload(); };
+// 예상하지 못한 오류는 화면 아래에 잠깐 보여 줌 (원인 찾기용)
+window.addEventListener('error', (e) => { try { toast('오류: ' + (e.message || '알 수 없음')); } catch (x) {} });
+window.addEventListener('unhandledrejection', (e) => { try { toast('오류: ' + ((e.reason && e.reason.message) || e.reason || '알 수 없음')); } catch (x) {} });
 function applyLite() { document.body.classList.toggle('lite', !!S.lite); }
 applyLite();
 show('start');
