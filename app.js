@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.9.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -621,6 +621,39 @@ const home = {
   },
 };
 
+/* ------------------------------------------------------------------ 블루투스 (앱 전용: 이미 페어링된 기기만) */
+const bt = {
+  on: () => !!(APP && APP.btList),
+  seq: 0, waits: {},
+  list() { try { return JSON.parse(APP.btList()); } catch (e) { return { ok: false, devices: [] }; } },
+  tools() {
+    if (!this.on()) return [];
+    const names = (this.list().devices || []).map((d) => d.name).filter(Boolean);
+    const dev = names.length ? { type: 'STRING', enum: names, description: '블루투스 기기 이름' } : { type: 'STRING', description: '블루투스 기기 이름' };
+    return [
+      { name: 'bluetooth_devices', description: '태블릿에 등록(페어링)된 블루투스 기기 목록과 각 기기가 지금 연결돼 있는지 확인한다.' },
+      { name: 'bluetooth_connect', description: '등록된 블루투스 기기(스피커, 이어폰 등)에 태블릿을 연결한다. 사용자가 말한 이름과 가장 비슷한 기기를 고른다.',
+        parameters: { type: 'OBJECT', properties: { device: dev }, required: ['device'] } },
+      { name: 'bluetooth_disconnect', description: '연결된 블루투스 기기의 연결을 끊는다.',
+        parameters: { type: 'OBJECT', properties: { device: dev }, required: ['device'] } },
+    ];
+  },
+  has(name) { return /^bluetooth_/.test(name); },
+  call(name, args) {
+    if (!this.on()) return Promise.resolve({ ok: false, message: '블루투스는 태블릿 앱에서만 쓸 수 있어요' });
+    if (name === 'bluetooth_devices') return Promise.resolve(this.list());
+    const id = ++this.seq;
+    return new Promise((res) => {
+      const to = setTimeout(() => { delete this.waits[id]; res({ ok: false, message: '블루투스 응답이 없어요' }); }, 20000);
+      this.waits[id] = (r) => { clearTimeout(to); res(r); };
+      if (name === 'bluetooth_connect') APP.btConnect(id, String(args.device || ''));
+      else if (name === 'bluetooth_disconnect') APP.btDisconnect(id, String(args.device || ''));
+      else { clearTimeout(to); delete this.waits[id]; res({ ok: false, message: '알 수 없는 도구: ' + name }); }
+    });
+  },
+};
+window.onAppBt = (id, json) => { const f = bt.waits[id]; if (!f) return; delete bt.waits[id]; let r; try { r = JSON.parse(json); } catch (e) { r = { ok: false }; } f(r); };
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -630,6 +663,7 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  if (bt.on()) common.push('사용자가 블루투스 스피커나 이어폰 같은 기기를 연결하거나 끊어 달라고 하면 bluetooth_connect, bluetooth_disconnect 도구를 써. 이름이 정확하지 않아도 목록에서 가장 비슷한 기기를 골라. 결과 메시지를 짧게 그대로 알려 줘.');
   const kid = [
     '지금은 어린아이와 이야기하고 있어.',
     '아이가 이해할 수 있는 쉬운 말로 1~3문장 정도로 짧게 대답하고, 궁금증을 키워 주는 짧은 되물음은 가끔만 해.',
@@ -680,7 +714,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools()) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -731,7 +765,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        home.call(fc.name, fc.args || {}).then((result) => {
+        (bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });

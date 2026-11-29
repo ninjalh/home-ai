@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     @Volatile private var level = 0f
     private val exec = Executors.newSingleThreadExecutor() // 호출어 시작/멈춤 순서 보장
     @Volatile private var pendingHotwords = ""
+    private val bt by lazy { Bt(applicationContext) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,8 +74,11 @@ class MainActivity : Activity() {
             }
         }
         web.addJavascriptInterface(Bridge(), "HomeAIApp")
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        val need = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 31) need.add(Manifest.permission.BLUETOOTH_CONNECT)
+        val missing = need.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(), 1)
         }
         web.loadUrl(APP_URL)
     }
@@ -183,6 +187,10 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 블루투스: 페어링된 기기 목록(JSON), 연결/해제는 결과를 window.onAppBt(id, json) 으로 돌려줌 */
+        @JavascriptInterface fun btList(): String = try { bt.list().toString() } catch (e: Exception) { "{\"ok\":false}" }
+        @JavascriptInterface fun btConnect(id: Int, name: String) { thread { val r = try { bt.connect(name) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
+        @JavascriptInterface fun btDisconnect(id: Int, name: String) { thread { val r = try { bt.disconnect(name) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
         /** 호출어 목록 (줄바꿈으로 구분). 다음 듣기 시작부터 적용 */
         @JavascriptInterface fun setHotwords(words: String) { exec.execute { engine?.hotwords = words; pendingHotwords = words } }
 
