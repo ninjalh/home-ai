@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -363,6 +363,7 @@ const wake = {
   onWorker(m) {
     if (m.type === 'text' && this.rec && this.rec.ko) this.rec.handle(m.text, m.final);
     else if (m.type === 'error') console.warn('kws', m.msg);
+    else if (m.type === 'slow' && current === 'idle') corner('warn', '태블릿이 바빠서 소리를 일부 놓치고 있어요');
   },
 
   async load() {
@@ -702,7 +703,7 @@ function setTalkState(cls, text) {
 function goIdle() {
   show('idle'); idleHint();
   audio.sink = null;
-  if (wake.model) { wake.start(); audio.sink = 'vosk'; corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
+  if (wake.model) { wake.start(); audio.sink = 'vosk'; corner('ok', wake.kind === 'ko' ? '호출어 기다리는 중 · 태블릿 안에서만 처리' : '호출어 기다리는 중 · 예전 모델 (설정에서 정확한 모델을 받아 주세요)'); }
   else corner('warn', '호출어 모델 없음');
 }
 
@@ -883,6 +884,11 @@ function animate(now) {
     // 눈 깜빡임
     if (now > h.blinkAt) { h.blinkUntil = now + 150; h.blinkAt = now + 2500 + Math.random() * 3500; }
     setEyes(h, false, now < h.blinkUntil);
+  } else if (current === 'idle' && audio.ctx) {
+    // 대기 중에도 마이크 소리에 맞춰 둘레 막대가 움직여서 '듣고 있음'을 보여 줌 (소리는 태블릿 안에서만 처리)
+    const h = holo.holoIdle, lv = audio.sink ? Math.min(1, audio.inLevel * 25) : 0;
+    h.lv = (h.lv || 0) + (lv - (h.lv || 0)) * 0.3;
+    setBars(h, (i) => 1.3 + h.lv * 8 * (0.55 + 0.45 * Math.sin(i * 2.3 + now / 180)));
   }
   requestAnimationFrame(animate);
 }

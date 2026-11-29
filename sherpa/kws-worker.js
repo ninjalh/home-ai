@@ -4,7 +4,7 @@
  */
 importScripts('pathshim.js', 'sherpa-onnx-wasm-nodejs.js', 'sherpa-onnx-asr.js');
 
-let M = null, rec = null, stream = null, busy = false;
+let M = null, rec = null, stream = null, busy = false, lastSlow = 0;
 const queue = [];
 
 // 소리 크기 문: 조용할 때는 인식을 쉬어서 태블릿 부담을 줄임
@@ -94,7 +94,7 @@ function pump() {
 onmessage = (e) => {
   const m = e.data;
   if (m.cmd === 'init') init(m);
-  else if (m.cmd === 'audio') { if (m.t && Date.now() - m.t > 3000) return; /* 처리가 밀려 오래된 소리는 버림 */ queue.push(m.pcm); pump(); }
+  else if (m.cmd === 'audio') { if (m.t && Date.now() - m.t > 3000) { const n = Date.now(); if (n - lastSlow > 10000) { lastSlow = n; post({ type: 'slow' }); } return; } /* 처리가 밀려 오래된 소리는 버림 */ queue.push(m.pcm); pump(); }
   else if (m.cmd === 'ping') post({ type: 'done' });
   else if (m.cmd === 'reset') { queue.length = 0; pre = []; preLen = 0; active = false; quiet = 0; if (rec && stream) { rec.reset(stream); lastText = ''; } }
 };
