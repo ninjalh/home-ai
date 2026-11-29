@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -23,7 +23,7 @@ const DEFAULTS = {
   wakeKid: '별아', wakeKidAlt: '벼라, 별 아', wakeAdult: '별이 어른 모드', wakeAdultAlt: '',
   grammar: true, aiName: '별이', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
-  silence: 12, night: '', pin: '', modelId: '', lite: false,
+  silence: 12, night: '', pin: '', modelId: '', lite: false, wakeSens: 'mid',
   homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
@@ -86,7 +86,7 @@ registerProcessor('cap', Cap);`;
 async function startAudio() {
   if (audio.ctx) { await audio.ctx.resume(); await audio.outCtx.resume(); return; }
   audio.stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true }, // 잡음 제거는 음성 인식 정확도를 떨어뜨려서 끔
   });
   try { audio.ctx = new AudioContext({ sampleRate: 16000 }); } catch (e) { audio.ctx = new AudioContext(); }
   const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
@@ -261,6 +261,32 @@ async function installModel(zipBlob) {
 }
 
 /* ------------------------------------------------------------------ 호출어 감지 */
+// 한글을 자모로 풀어 비교 (된소리는 예사소리로: 쑤→수). 음성 인식이 한두 소리를 틀려도 호출어를 찾기 위함
+function jamo(t) {
+  const out = [], tense = { 1: 0, 4: 3, 8: 7, 10: 9, 13: 12 };
+  for (const ch of norm(t)) {
+    const c = ch.charCodeAt(0) - 0xac00;
+    if (c < 0 || c > 11171) { out.push(ch); continue; }
+    let L = Math.floor(c / 588); const V = Math.floor((c % 588) / 28), T = c % 28;
+    if (L in tense) L = tense[L];
+    out.push('L' + L, 'V' + V); if (T) out.push('T' + T);
+  }
+  return out;
+}
+// 들린 말 속에서 호출어와 가장 비슷한 부분의 차이(편집 거리)
+function fuzzyDist(heard, target) {
+  const s = jamo(heard), t = jamo(target), n = t.length;
+  if (!n || !s.length) return Infinity;
+  let prev = new Array(n + 1); for (let j = 0; j <= n; j++) prev[j] = j;
+  let best = prev[n];
+  for (let i = 1; i <= s.length; i++) {
+    const cur = [0];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (s[i - 1] === t[j - 1] ? 0 : 1));
+    best = Math.min(best, cur[n]); prev = cur;
+  }
+  return best;
+}
+const SENS = { low: 0, mid: 0.2, high: 0.34 };
 const norm = (t) => (t || '').replace(/\[unk\]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
 const splitList = (t) => (t || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean);
 
@@ -326,7 +352,8 @@ const wake = {
   grammar() {
     if (!S.grammar || !this.vocab) return null;
     const f = this.forms(), phrases = new Set();
-    for (const p of [...f.adult, ...f.kid]) { const seg = this.segment(p); if (seg) phrases.add(seg); }
+    // 사전에 없는 호출어가 하나라도 있으면 집중 인식을 쓰지 않음 (그 호출어를 영영 못 듣게 되므로)
+    for (const p of [...f.adult, ...f.kid]) { const seg = this.segment(p); if (!seg) return null; phrases.add(seg); }
     if (!phrases.size) return null;
     phrases.add('[unk]');
     return JSON.stringify([...phrases]);
@@ -336,7 +363,17 @@ const wake = {
     const f = this.forms();
     if (f.adult.some((w) => norm(w) && t.includes(norm(w)))) return 'adult';
     if (f.kid.some((w) => norm(w) && t.includes(norm(w)))) return 'kid';
+    // 정확히 같지 않아도 자모가 거의 같으면 인정 (민감도 설정)
+    const ratio = SENS[S.wakeSens] == null ? 0.2 : SENS[S.wakeSens];
+    const near = (list) => list.some((w) => { const n = jamo(w).length; return n >= 4 && fuzzyDist(text, w) <= Math.floor(n * ratio); });
+    if (ratio > 0 && near(f.adult)) return 'adult';
+    if (ratio > 0 && near(f.kid)) return 'kid';
     return null;
+  },
+  similarity(text) {
+    const f = this.forms(); let best = 0;
+    for (const w of [...f.adult, ...f.kid]) { const n = jamo(w).length; if (n) best = Math.max(best, 1 - Math.min(n, fuzzyDist(text, w)) / n); }
+    return Math.round(best * 100);
   },
   start() {
     this.stop();
@@ -811,7 +848,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -848,10 +885,10 @@ function refreshVocabNote() {
   const segs = [...f.kid, ...f.adult].map((p) => `${p} → ${wake.segment(p) || '사전에 없음'}`).join(' / ');
   S = tmp;
   el.className = bad.length ? 'note warn' : 'note ok';
-  el.textContent = (bad.length ? '사전에 없는 호출어가 있어요. 집중 인식에서 빠지고 일반 인식으로만 찾아요: ' : '모델이 알아들을 수 있는 호출어예요: ') + segs;
+  el.textContent = (bad.length ? '사전에 없는 호출어가 있어서 집중 인식은 자동으로 꺼지고 일반 인식으로 찾아요: ' : '모델이 알아들을 수 있는 호출어예요: ') + segs;
 }
 
-let testing = false;
+let testing = false, testMeter = null;
 async function toggleTest() {
   if (testing) { stopTest(); return; }
   try {
@@ -864,11 +901,13 @@ async function toggleTest() {
       wake.onDetect = (who) => { $('testHear').textContent = (who === 'adult' ? '✓ 부모 모드 호출어 인식!' : '✓ 아이 모드 호출어 인식!'); chime(true); setTimeout(() => testing && again(), 1500); };
       wake.start();
     };
-    wake.onText = (t) => { if (t) $('testHear').textContent = t; };
+    wake.onText = (t) => { const c = norm(t); if (c) $('testHear').textContent = `들린 말: ${t.replace(/\[unk\]/g, '(?)')} · 호출어와 ${wake.similarity(t)}% 비슷`; else if (/\[unk\]/.test(t || '')) $('testHear').textContent = '들린 말: (알아듣지 못함)'; };
+    clearInterval(testMeter); testMeter = setInterval(() => { $('micBar').style.width = Math.min(100, audio.inLevel * 600).toFixed(0) + '%'; }, 100);
     again(); audio.sink = 'test';
   } catch (e) { $('testHear').textContent = '오류: ' + e.message; }
 }
 function stopTest() {
+  clearInterval(testMeter); $('micBar').style.width = '0';
   testing = false; $('testBtn').textContent = '테스트 시작'; wake.stop(); wake.onText = null; if (audio.sink === 'test') audio.sink = null;
 }
 
@@ -890,7 +929,7 @@ $('saveBtn').onclick = closeSettings;
 $('s_modelSel').onchange = () => { $('s_modelCustom').style.display = $('s_modelSel').value === 'custom' ? '' : 'none'; };
 $('keyShow').onclick = () => { const i = $('s_apiKey'); i.type = i.type === 'password' ? 'text' : 'password'; $('keyShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
 for (const id of ['s_wakeKid', 's_wakeKidAlt', 's_wakeAdult', 's_wakeAdultAlt']) $(id).addEventListener('input', refreshVocabNote);
-$('s_grammar').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
+$('s_grammar').onchange = $('s_wakeSens').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
 $('testBtn').onclick = toggleTest;
 $('homeTokenShow').onclick = () => { const i = $('s_homeToken'); i.type = i.type === 'password' ? 'text' : 'password'; $('homeTokenShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
 $('homeTest').onclick = async () => {

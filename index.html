@@ -158,9 +158,12 @@
       <label>부모 모드 비슷하게 들리는 말 (선택)</label>
       <input id="s_wakeAdultAlt" placeholder="">
       <label class="check"><input type="checkbox" id="s_grammar"> 호출어 집중 인식 (오인식이 줄어듭니다. 잘 안 되면 꺼보세요)</label>
+      <label>호출어 민감도 (못 알아들으면 높게, 혼자 자꾸 켜지면 낮게)</label>
+      <select id="s_wakeSens"><option value="low">낮음 (정확히 같을 때만)</option><option value="mid">보통 (한 소리 정도 틀려도 인정)</option><option value="high">높음 (두 소리 정도 틀려도 인정)</option></select>
       <div id="vocabNote" class="note"></div>
       <label>호출어 테스트: 아래에 태블릿이 알아들은 말이 표시됩니다 (태블릿 안에서만 처리)</label>
       <div class="row"><button class="btn" id="testBtn">테스트 시작</button><div class="hear" id="testHear"></div></div>
+      <div class="note">마이크 소리 크기</div><div class="bar"><i id="micBar"></i></div>
     </div>
 
     <h3>3. AI</h3>

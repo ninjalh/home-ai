@@ -1,5 +1,5 @@
 /* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
-const APP_CACHE = 'voice-ai-app-v4';
+const APP_CACHE = 'voice-ai-app-v5';
 const MODEL_CACHE = 'voice-ai-model';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
