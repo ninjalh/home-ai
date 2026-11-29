@@ -4,7 +4,9 @@
  */
 'use strict';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
+// 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
+const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -54,7 +56,7 @@ let current = 'start';
 let dimTimer = null;
 function show(name) {
   clearTimeout(dimTimer); document.body.classList.remove('idledim');
-  if (name === 'idle') dimTimer = setTimeout(() => { if (current === 'idle') document.body.classList.add('idledim'); }, 20000);
+  if (name === 'idle') dimTimer = setTimeout(() => { if (current === 'idle') { if (APP) brightness(0.08); else document.body.classList.add('idledim'); } }, 20000);
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('on', el.id === name);
   current = name;
   $('gear').style.display = (name === 'idle') ? '' : 'none';
@@ -103,7 +105,7 @@ async function startAudio() {
   await audio.ctx.audioWorklet.addModule(url);
   audio.node = new AudioWorkletNode(audio.ctx, 'cap');
   audio.node.port.onmessage = (e) => onMic(resampleTo16k(e.data, audio.ctx.sampleRate));
-  await openMic(false);
+  if (!APP) await openMic(false); // 앱에서는 대기 중 마이크를 앱이 직접 씀
   // 워클릿이 멈추지 않도록 무음으로 출력에 연결
   const mute = audio.ctx.createGain(); mute.gain.value = 0; audio.node.connect(mute).connect(audio.ctx.destination);
 
@@ -117,6 +119,11 @@ async function startAudio() {
 //   말소리를 뭉개서 호출어 인식기가 거의 못 알아들음 (2026-11-29 태블릿 녹음으로 확인)
 // 대화 중: AI 목소리가 다시 마이크로 들어가지 않도록 에코 제거를 켬
 let micBusy = Promise.resolve();
+function closeMic() {
+  if (audio.src) { try { audio.src.disconnect(); } catch (e) {} audio.src = null; }
+  if (audio.stream) for (const t of audio.stream.getTracks()) t.stop();
+  audio.stream = null; audio.aec = null;
+}
 function setMic(aec) {
   micBusy = micBusy.then(() => (audio.ctx && audio.aec !== aec ? openMic(aec) : null)).catch((e) => console.warn('mic', e));
   return micBusy;
@@ -776,7 +783,29 @@ function setTalkState(cls, text) {
   $('talkState').textContent = text;
 }
 
+/* ---- 앱(APK) 연동 ---- */
+const app = { ready: false, stopWaiters: [], readyWaiter: null };
+window.onAppStatus = (msg) => { if (current === 'start') $('startMsg').textContent = msg; else if (current === 'idle') corner('warn', msg); };
+window.onAppReady = (ok, msg) => { const w = app.readyWaiter; app.readyWaiter = null; app.ready = ok; if (w) ok ? w.res() : w.rej(new Error(msg)); };
+window.onAppWakeStopped = () => { const ws = app.stopWaiters; app.stopWaiters = []; ws.forEach((f) => f()); };
+window.onAppWake = (text, final) => {
+  if (testing) { $('testHear').textContent = `들린 말: ${text} · 호출어와 ${wake.similarity(text)}% 비슷`; const who = wake.check(text); if (who) { $('testHear').textContent = who === 'adult' ? '✓ 부모 모드 호출어 인식!' : '✓ 아이 모드 호출어 인식!'; chime(true); } return; }
+  if (current !== 'idle' || talk.active) return;
+  const who = wake.check(text);
+  if (who) startTalk(who);
+};
+function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
+function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
+function brightness(v) { if (APP) try { APP.setBrightness(v); } catch (e) {} }
+
 function goIdle() {
+  if (APP) {
+    show('idle'); audio.sink = null; closeMic(); stopClap();
+    brightness(-1);
+    if (app.ready) { APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
+    else corner('warn', '호출어 준비 중 · 화면을 눌러도 돼요');
+    return;
+  }
   show('idle'); idleHint();
   audio.sink = null; setMic(false); stopClap(); wake.stop();
   if (S.trigger === 'voice') {
@@ -795,6 +824,8 @@ async function startTalk(mode) {
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
+  brightness(1);
+  if (APP) { await appStopWake(); await startAudio(); }
   setMic(true); stopClap(); wake.stop();
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
@@ -965,9 +996,9 @@ function animate(now) {
     // 눈 깜빡임
     if (now > h.blinkAt) { h.blinkUntil = now + 150; h.blinkAt = now + 2500 + Math.random() * 3500; }
     setEyes(h, false, now < h.blinkUntil);
-  } else if (current === 'idle' && audio.ctx) {
+  } else if (current === 'idle' && (audio.ctx || APP)) {
     // 대기 중에도 마이크 소리에 맞춰 둘레 막대가 움직여서 '듣고 있음'을 보여 줌 (소리는 태블릿 안에서만 처리)
-    const h = holo.holoIdle, lv = audio.sink ? Math.min(1, audio.inLevel * 25) : 0;
+    const h = holo.holoIdle, lv = APP && app.ready ? Math.min(1, (APP.level() || 0) * 25) : audio.sink ? Math.min(1, audio.inLevel * 25) : 0;
     h.lv = (h.lv || 0) + (lv - (h.lv || 0)) * 0.3;
     setBars(h, (i) => 1.3 + h.lv * 8 * (0.55 + 0.45 * Math.sin(i * 2.3 + now / 180)));
   }
@@ -1001,16 +1032,24 @@ $('idle').addEventListener('contextmenu', (e) => e.preventDefault());
 $('idle').addEventListener('click', () => {
   goFullscreen(); keepAwake();
   if (idleLong || current !== 'idle') return;
+  brightness(-1);
   if (audio.ctx) startTalk('kid'); else show('idle');
 });
 function askParent() {
   if (!S.pin) { startTalk('adult'); return; }
-  audio.sink = null; stopClap(); wake.stop(); pinFor = 'parent';
+  audio.sink = null; stopClap(); wake.stop(); if (APP) APP.stopWake(); pinFor = 'parent';
   show('pin'); $('pinInput').value = ''; setTimeout(() => $('pinInput').focus(), 50);
 }
 
 /* ------------------------------------------------------------------ 시작 */
 async function boot() {
+  if (APP) {
+    document.body.classList.add('inapp');
+    if (!S.apiKey) { $('startMsg').textContent = '처음 설정이 필요해요. Gemini API 키를 넣어 주세요.'; $('startBtn').textContent = '설정하기'; $('startBtn').onclick = () => openSettings(true); return; }
+    $('startBtn').textContent = '시작하기'; $('startBtn').onclick = startApp;
+    startApp(); // 앱에서는 누르지 않아도 바로 시작
+    return;
+  }
   const hasModel = S.trigger !== 'voice' || (await koInstalled()) || (await modelInstalled());
   if (!hasModel || !S.apiKey) {
     $('startMsg').textContent = S.apiKey ? '호출어 모델이 필요해요. 설정에서 모델을 받거나, 부르는 방법을 손뼉·터치로 바꿔 주세요.' : '처음 설정이 필요해요. Gemini API 키를 넣어 주세요.';
@@ -1029,7 +1068,8 @@ async function startApp() {
   try {
     $('startMsg').textContent = '마이크 켜는 중…';
     await startAudio();
-    if (S.trigger === 'voice') { $('startMsg').textContent = '호출어 모델 불러오는 중… (30초~3분 걸려요)'; await wake.load(); }
+    if (APP) { $('startMsg').textContent = '호출어 모델 준비 중… (처음 한 번은 내려받느라 몇 분 걸려요)'; await appPrepare(); }
+    else if (S.trigger === 'voice') { $('startMsg').textContent = '호출어 모델 불러오는 중… (30초~3분 걸려요)'; await wake.load(); }
     wake.onDetect = (who) => startTalk(who);
     wake.onText = null;
     goIdle();
@@ -1099,7 +1139,7 @@ function refreshVocabNote() {
 function diagText() {
   const st = wake.stats, sec = (n) => (n / 16000).toFixed(0) + '초';
   const lines = [
-    '버전 ' + APP_VERSION + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
+    '버전 ' + APP_VERSION + (APP ? ' · 앱 ' + APP.version() + (app.ready ? ' (호출어 준비됨)' : ' (준비 안 됨)') : '') + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
     '마이크 ' + (audio.ctx ? audio.ctx.sampleRate + 'Hz, ' + (audio.ctx.state) + (audio.aec ? ', 통화용 처리' : ', 원래 소리') : '꺼짐') + ' · 소리 크기 ' + audio.inLevel.toFixed(3) + ' · 보내는 곳 ' + (audio.sink || '없음') + ' · 인식기 ' + (wake.rec ? '켜짐' : '꺼짐'),
   ];
   if (st) lines.push('받은 소리 ' + sec(st.recv) + ' · 인식한 소리 ' + sec(st.fed) + ' · 놓친 소리 ' + sec(st.drop) + ' · 처리 속도 ' + (st.fed ? (st.ms / 1000 / (st.fed / 16000)).toFixed(2) + '배' : '-') + ' · 최대 크기 ' + st.peak.toFixed(3) + (st.gain ? ' · 키움 ' + st.gain.toFixed(1) + '배' : '') + ' · 소음 ' + st.floor.toFixed(4) + (st.active ? ' · 말 듣는 중' : '') + ' · 받아 적은 횟수 ' + st.texts + (st.last ? ' · 마지막: ' + st.last : ''));
@@ -1112,6 +1152,11 @@ let testing = false, testMeter = null;
 async function toggleTest() {
   if (testing) { stopTest(); return; }
   try {
+    if (APP) {
+      if (!app.ready) { $('testHear').textContent = '호출어 모델 준비 중…'; await appPrepare(); }
+      S = readSettings(); testing = true; $('testBtn').textContent = '테스트 중지'; $('testHear').textContent = '말해 보세요…';
+      APP.startWake(); return;
+    }
     await startAudio(); await setMic(false);
     if (!wake.model) { $('testHear').textContent = '모델 불러오는 중…'; await wake.load(); }
     S = readSettings();
@@ -1128,12 +1173,13 @@ async function toggleTest() {
 }
 function stopTest() {
   clearInterval(testMeter); $('micBar').style.width = '0';
+  if (APP && testing) APP.stopWake();
   testing = false; $('testBtn').textContent = '테스트 시작'; wake.stop(); wake.onText = null; if (audio.sink === 'test') audio.sink = null;
 }
 
 function openSettings(firstRun) {
   if (talk.active) endTalk(false);
-  audio.sink = null; wake.stop(); stopClap();
+  audio.sink = null; wake.stop(); stopClap(); if (APP) { APP.stopWake(); brightness(-1); }
   S = store.get(); fillSettings(); refreshModelStatus(); refreshVocabNote();
   show('settings'); $('settings').scrollTop = 0;
   $('settings').dataset.first = firstRun ? '1' : '';
@@ -1141,7 +1187,7 @@ function openSettings(firstRun) {
 async function closeSettings() {
   stopTest(); if (clapTesting) $('clapTest').click();
   S = readSettings(); store.set(S); applyLite();
-  if (S.trigger === 'voice' && audio.ctx && !wake.model) { try { await wake.load(); } catch (e) { toast(e.message); } }
+  if (!APP && S.trigger === 'voice' && audio.ctx && !wake.model) { try { await wake.load(); } catch (e) { toast(e.message); } }
   if (audio.ctx) { wake.onDetect = (who) => startTalk(who); goIdle(); }
   else { show('start'); boot(); }
 }
@@ -1232,7 +1278,7 @@ $('gear').addEventListener('contextmenu', (e) => e.preventDefault());
 let pinFor = 'settings';
 function askPin() {
   if (!S.pin) { openSettings(false); return; }
-  audio.sink = null; wake.stop(); stopClap(); pinFor = 'settings';
+  audio.sink = null; wake.stop(); stopClap(); if (APP) APP.stopWake(); pinFor = 'settings';
   show('pin'); $('pinInput').value = ''; setTimeout(() => $('pinInput').focus(), 50);
 }
 $('pinOk').onclick = () => {

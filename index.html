@@ -56,6 +56,7 @@
   #idle .hint { margin-top: 2vmin; font-size: min(4vmin, 30px); color: var(--dim); }
   #idle .hint b { color: var(--fg); font-weight: 600; }
   body.night #idle { filter: brightness(.45); }
+  body.inapp .webonly { display: none !important; }
   #idle { transition: filter 2s; }
   body.idledim #idle { filter: brightness(.3); }
   body.night.idledim #idle { filter: brightness(.2); }
@@ -146,8 +147,8 @@
   <div class="wrap">
     <h2>설정 <button class="btn primary" id="saveBtn">저장하고 닫기</button></h2>
 
-    <h3>부르는 방법</h3>
-    <div class="card">
+    <h3 class="webonly">부르는 방법</h3>
+    <div class="card webonly">
       <select id="s_trigger">
         <option value="clap">손뼉 두 번 또는 화면 누르기 (추천)</option>
         <option value="tap">화면 누르기만</option>
@@ -159,8 +160,8 @@
       <div class="row" style="margin-top:8px"><button class="btn" id="clapTest">손뼉 테스트</button><div class="hear" id="clapHear"></div></div>
     </div>
 
-    <h3>1. 호출어 인식 모델 (태블릿 안에서만 동작)</h3>
-    <div class="card">
+    <h3 class="webonly">1. 호출어 인식 모델 (태블릿 안에서만 동작)</h3>
+    <div class="card webonly">
       <b>정확한 한국어 모델 (권장)</b>
       <div id="koStatus" class="note">확인 중…</div>
       <div class="bar"><i id="koBar"></i></div>
@@ -169,7 +170,7 @@
       </div>
       <div class="note">한국어 대화 녹음으로 학습한 음성 인식 모델(sherpa-onnx)을 한 번만 받아 태블릿에 저장합니다. 호출어를 듣는 동안에도 소리는 태블릿 밖으로 나가지 않아요. 와이파이에서 받으세요.</div>
     </div>
-    <details class="card">
+    <details class="card webonly">
       <summary>예전 가벼운 모델 (Vosk, 정확도가 낮음)</summary>
       <div id="modelStatus" class="note">확인 중…</div>
       <div class="bar"><i id="modelBar"></i></div>
@@ -275,6 +276,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.6.0" defer></script>
+<script src="app.js?v=1.7.0" defer></script>
 </body>
 </html>

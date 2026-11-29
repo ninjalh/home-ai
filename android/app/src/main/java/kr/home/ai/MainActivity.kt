@@ -1,0 +1,190 @@
+package kr.home.ai
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+/**
+ * 우리집 AI 앱: 화면과 대화는 GitHub Pages 의 웹 앱을 그대로 띄우고,
+ * 호출어 듣기와 화면 밝기 조절만 앱(네이티브)이 맡음.
+ */
+class MainActivity : Activity() {
+    companion object {
+        const val APP_URL = "https://ninjalh.github.io/home-ai/?app=1"
+        const val MODEL_BASE = "https://ninjalh.github.io/home-ai/ko-model/"
+        val MODEL_FILES = listOf(
+            Triple("encoder.onnx", listOf("encoder.onnx.part0", "encoder.onnx.part1", "encoder.onnx.part2"), 126968852L),
+            Triple("decoder.onnx", listOf("decoder.onnx"), 2844692L),
+            Triple("joiner.onnx", listOf("joiner.onnx"), 2581421L),
+            Triple("tokens.txt", listOf("tokens.txt"), 60246L),
+        )
+    }
+
+    private lateinit var web: WebView
+    private val main = Handler(Looper.getMainLooper())
+    private var engine: WakeEngine? = null
+    private var wantWake = false
+    @Volatile private var level = 0f
+    private val exec = Executors.newSingleThreadExecutor() // 호출어 시작/멈춤 순서 보장
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        web = WebView(this)
+        setContentView(web)
+        hideBars()
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        web.webViewClient = WebViewClient()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                // 웹 앱의 대화용 마이크 (호출어가 인식된 뒤에만 Gemini 로 전송됨)
+                main.post { request.grant(request.resources.filter { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()) }
+            }
+        }
+        web.addJavascriptInterface(Bridge(), "HomeAIApp")
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        }
+        web.loadUrl(APP_URL)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        web.reload()
+    }
+
+    private fun hideBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
+
+    override fun onPause() { super.onPause(); exec.execute { engine?.stop() } }
+    override fun onResume() { super.onResume(); exec.execute { if (wantWake) engine?.start() } }
+    override fun onDestroy() { exec.execute { engine?.stop() }; web.destroy(); super.onDestroy() }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (web.canGoBack()) web.goBack() }
+
+    private fun js(code: String) = main.post { web.evaluateJavascript(code, null) }
+    private fun status(msg: String) = js("window.onAppStatus && window.onAppStatus(${JSONObject.quote(msg)})")
+
+    private val modelDir get() = File(filesDir, "ko-model")
+
+    private fun modelReady() = MODEL_FILES.all { (name, _, size) -> File(modelDir, name).length() == size }
+
+    private fun download() {
+        modelDir.mkdirs()
+        val total = MODEL_FILES.sumOf { it.third }
+        var got = 0L
+        for ((name, parts, size) in MODEL_FILES) {
+            val out = File(modelDir, name)
+            if (out.length() == size) { got += size; continue }
+            val tmp = File(modelDir, "$name.tmp")
+            tmp.outputStream().use { os ->
+                for (part in parts) {
+                    var tries = 0
+                    while (true) {
+                        try {
+                            val c = URL(MODEL_BASE + part).openConnection() as HttpURLConnection
+                            c.connectTimeout = 20000; c.readTimeout = 30000
+                            if (c.responseCode != 200) throw Exception("HTTP ${c.responseCode}")
+                            val start = got
+                            c.inputStream.use { ins ->
+                                val b = ByteArray(1 shl 16)
+                                var lastPct = -1
+                                while (true) {
+                                    val r = ins.read(b); if (r < 0) break
+                                    os.write(b, 0, r); got += r
+                                    val pct = (got * 100 / total).toInt()
+                                    if (pct != lastPct) { lastPct = pct; status("호출어 모델 받는 중… $pct%") }
+                                }
+                            }
+                            break
+                        } catch (e: Exception) {
+                            if (++tries > 3) throw Exception("모델을 받지 못했어요 (${e.message}). 와이파이를 확인해 주세요.")
+                            Thread.sleep(2000L * tries)
+                        }
+                    }
+                }
+            }
+            if (tmp.length() != size) { tmp.delete(); throw Exception("모델 파일 크기가 맞지 않아요. 앱을 다시 열어 주세요.") }
+            tmp.renameTo(out)
+        }
+    }
+
+    inner class Bridge {
+        @JavascriptInterface fun version(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
+        /** 모델 준비 (처음에는 내려받기). 끝나면 onAppReady(ok, message) 호출 */
+        @JavascriptInterface fun prepare() {
+            thread(name = "prepare") {
+                try {
+                    if (!modelReady()) download()
+                    status("호출어 모델 불러오는 중…")
+                    if (engine == null) {
+                        val e = WakeEngine(modelDir,
+                            onText = { t, f -> js("window.onAppWake && window.onAppWake(${JSONObject.quote(t)}, $f)") },
+                            onLevel = { level = it })
+                        e.load()
+                        engine = e
+                    }
+                    js("window.onAppReady && window.onAppReady(true, '')")
+                } catch (e: Throwable) {
+                    js("window.onAppReady && window.onAppReady(false, ${JSONObject.quote(e.message ?: e.toString())})")
+                }
+            }
+        }
+
+        /** 호출어 듣기 시작/멈춤. 대화 중에는 웹 앱이 마이크를 써야 하므로 멈춤 */
+        @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
+        @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
+        @JavascriptInterface fun level(): Float = level
+
+        /** 화면 밝기 (0~1, 음수면 기기 설정을 따름) */
+        @JavascriptInterface fun setBrightness(v: Float) {
+            main.post {
+                val lp = window.attributes
+                lp.screenBrightness = if (v < 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else v.coerceIn(0.01f, 1f)
+                window.attributes = lp
+            }
+        }
+    }
+}

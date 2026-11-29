@@ -1,0 +1,80 @@
+name: 태블릿 앱(APK) 만들기
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SHERPA_VERSION: '2.0.3'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: sherpa-onnx 안드로이드 라이브러리 받기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          V=v$SHERPA_VERSION
+          echo "== release assets"
+          gh api repos/k2-fsa/sherpa-onnx/releases/tags/$V --jq '.assets[].name' | grep -i android || true
+          NAME=$(gh api repos/k2-fsa/sherpa-onnx/releases/tags/$V --jq '.assets[].name' | grep -E "^sherpa-onnx-$V-android\.tar\.bz2$" | head -1)
+          echo "using $NAME"
+          curl -sSL -o /tmp/android.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/$V/$NAME"
+          mkdir -p /tmp/sherpa && tar xjf /tmp/android.tar.bz2 -C /tmp/sherpa
+          find /tmp/sherpa -maxdepth 4 | head -50
+          for abi in arm64-v8a armeabi-v7a; do
+            src=$(find /tmp/sherpa -type d -name "$abi" | head -1)
+            mkdir -p android/app/src/main/jniLibs/$abi
+            cp "$src"/*.so android/app/src/main/jniLibs/$abi/
+          done
+          ls -la android/app/src/main/jniLibs/*
+          git clone --depth 1 --branch $V --filter=blob:none --sparse https://github.com/k2-fsa/sherpa-onnx.git /tmp/sherpa-src
+          (cd /tmp/sherpa-src && git sparse-checkout set sherpa-onnx/kotlin-api)
+          mkdir -p android/app/src/main/java/com/k2fsa/sherpa/onnx
+          cp /tmp/sherpa-src/sherpa-onnx/kotlin-api/*.kt android/app/src/main/java/com/k2fsa/sherpa/onnx/
+          ls android/app/src/main/java/com/k2fsa/sherpa/onnx/
+          echo "== OnlineRecognizer.kt"
+          sed -n 1,140p /tmp/sherpa-src/sherpa-onnx/kotlin-api/OnlineRecognizer.kt
+
+      - name: APK 만들기
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: 결과 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cp android/app/build/outputs/apk/release/app-release.apk home-ai.apk
+          ls -la home-ai.apk
+          gh release view app >/dev/null 2>&1 || gh release create app --title "우리집 AI 태블릿 앱" --notes "태블릿 크롬에서 home-ai.apk 를 받아 설치하세요."
+          gh release upload app home-ai.apk --clobber
+          gh release edit app --notes "태블릿 크롬에서 home-ai.apk 를 받아 설치하세요. (버전 1.0.${{ github.run_number }})"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: home-ai-apk
+          path: home-ai.apk
+          if-no-files-found: ignore
