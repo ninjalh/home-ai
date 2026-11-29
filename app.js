@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -50,7 +50,11 @@ let S = store.get();
 /* ------------------------------------------------------------------ 화면 */
 const $ = (id) => document.getElementById(id);
 let current = 'start';
+// 대기 화면은 잠시 뒤 스스로 어두워지고, 호출되면 대화 화면은 항상 최대 밝기 (안드로이드 밝기는 웹앱이 바꿀 수 없어서 화면 안에서 조절)
+let dimTimer = null;
 function show(name) {
+  clearTimeout(dimTimer); document.body.classList.remove('idledim');
+  if (name === 'idle') dimTimer = setTimeout(() => { if (current === 'idle') document.body.classList.add('idledim'); }, 20000);
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('on', el.id === name);
   current = name;
   $('gear').style.display = (name === 'idle') ? '' : 'none';
@@ -812,8 +816,7 @@ function buildHolo(svg) {
       <g stroke="#03070f" stroke-width="1" opacity=".35">${scan}</g>
     </g>
     <g font-family="ui-monospace,monospace" font-size="4.6" fill="${HC}" opacity=".7" letter-spacing=".8">
-      <text class="l1" x="148" y="34">SYS STANDBY</text><path d="M 146 36 L 138 44" stroke="${HC}" stroke-width=".5"/>
-      <text class="l2" x="14" y="172">LOCAL</text>
+      <text class="l1" x="148" y="34" display="none"></text><text class="l2" x="14" y="172" display="none"></text>
     </g>`;
   const h = { svg, bars: [...svg.querySelectorAll('.vb line')], waves: [...svg.querySelectorAll('.mouth path')], amp: 0.5, ph: 0, blinkAt: 0, blinkUntil: 0 };
   setBars(h, () => 1.2); setMouth(h, 0.5, 0); setEyes(h, svg.classList.contains('closed'), false);
@@ -909,7 +912,7 @@ document.addEventListener('visibilitychange', async () => {
     if (audio.ctx) { try { await audio.ctx.resume(); await audio.outCtx.resume(); } catch (e) {} }
   } else if (talk.active) endTalk(false);
 });
-$('idle').addEventListener('click', () => { goFullscreen(); keepAwake(); });
+$('idle').addEventListener('click', () => { if (current === 'idle') show('idle'); goFullscreen(); keepAwake(); });
 // 호출어 대신 홀로그램을 눌러도 대화 시작 (아이 모드)
 $('holoIdle').addEventListener('click', (e) => { e.stopPropagation(); goFullscreen(); keepAwake(); if (current === 'idle' && wake.model) { wake.stop(); startTalk('kid'); } });
 
