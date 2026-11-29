@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#03070f">
+<meta name="mobile-web-app-capable" content="yes">
+<title>우리집 AI</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg1: #03070f; --bg2: #0b2236; --fg: #f3f4ff; --dim: #9aa0c8;
+    --accent: #2fa8d8; --accent2: #ff9ad5; --ok: #59e0a0; --warn: #ffcf5a; --bad: #ff6b7a;
+    --card: rgba(255,255,255,.07); --line: rgba(255,255,255,.14);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 30%, var(--bg2), var(--bg1) 70%);
+    color: var(--fg); font-family: system-ui, -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    user-select: none;
+  }
+  .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; }
+  .screen.on { display: flex; }
+
+  /* ---------- 공통: 오브(구슬) ---------- */
+  /* ---------- 홀로그램 얼굴 ---------- */
+  .holo { width: min(58vmin, 500px); margin-top: -6vh; height: auto; overflow: visible; }
+  .holo .r1, .holo .r2, .holo .r3 { transform-origin: 100px 100px; animation: rot 60s linear infinite; }
+  .holo .r2 { animation-duration: 90s; animation-direction: reverse; }
+  .holo .r3 { animation-duration: 45s; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .holo .hud { transition: opacity .6s; }
+  .holo.dim .hud { opacity: .45; }
+  .holo.dim .face-l { opacity: .55; }
+  #talk.thinking .holo .r1 { animation-duration: 4s; }
+  #talk.thinking .holo .r2 { animation-duration: 6s; }
+  #talk.thinking .holo .r3 { animation-duration: 3s; }
+  #idle .holo { width: min(30vmin, 240px); }
+  #start .holo { width: min(30vmin, 220px); }
+  body.lite .holo [filter] { filter: none; }
+  body.lite .holo .soft { display: none; }
+  body.lite .holo .r1, body.lite .holo .r2, body.lite .holo .r3 { animation: none; }
+
+  /* ---------- 대기 화면 ---------- */
+  #idle .clock { font-size: min(22vmin, 220px); font-weight: 200; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+  #idle .date { font-size: min(4.5vmin, 36px); color: var(--dim); margin: 1.2vmin 0 6vmin; }
+  #idle .hint { margin-top: 5vmin; font-size: min(4vmin, 30px); color: var(--dim); }
+  #idle .hint b { color: var(--fg); font-weight: 600; }
+  body.night #idle { filter: brightness(.45); }
+
+  /* ---------- 대화 화면 ---------- */
+  #talk { background: radial-gradient(ellipse at 50% 45%, #0d2a40, var(--bg1) 72%); }
+  #talk .state { margin-top: 6vmin; font-size: min(5vmin, 40px); color: var(--dim); min-height: 1.4em; }
+  #talk .captions { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; text-align: center; font-size: min(4.2vmin, 34px); line-height: 1.45; }
+  #talk .captions .you { color: var(--dim); }
+  #talk .captions .ai { color: var(--fg); margin-top: .4em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .endbtn { position: absolute; top: 4vmin; right: 4vmin; width: 9vmin; height: 9vmin; min-width: 56px; min-height: 56px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--fg); font-size: 28px; }
+
+  /* ---------- 상태 표시줄 / 톱니 ---------- */
+  .corner { position: fixed; left: 3vmin; bottom: 3vmin; display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--dim); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+  .gear { position: fixed; right: 3vmin; bottom: 3vmin; width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--dim); font-size: 26px; display: grid; place-items: center; }
+  .gear .ring { position: absolute; inset: -4px; border-radius: 50%; border: 3px solid var(--accent); clip-path: inset(0 100% 0 0); }
+  .gear.hold .ring { animation: hold 1.5s linear forwards; }
+  @keyframes hold { to { clip-path: inset(0 0 0 0); } }
+
+  /* ---------- 시작 화면 ---------- */
+  #start { gap: 4vmin; text-align: center; padding: 24px; }
+  #start h1 { font-weight: 300; font-size: min(7vmin, 52px); margin: 0; }
+  #start p { color: var(--dim); font-size: min(3.6vmin, 22px); margin: 0; max-width: 34em; line-height: 1.5; }
+  .big { font-size: 22px; padding: 18px 40px; border-radius: 999px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+
+  /* ---------- 설정 ---------- */
+  #settings { justify-content: flex-start; overflow-y: auto; background: var(--bg1); user-select: text; }
+  #settings .wrap { width: 100%; max-width: 760px; padding: 24px 16px 120px; }
+  #settings h2 { font-size: 26px; font-weight: 600; margin: 8px 0 18px; display: flex; justify-content: space-between; align-items: center; }
+  #settings h3 { font-size: 17px; margin: 28px 0 10px; color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  label { display: block; font-size: 15px; color: var(--dim); margin: 12px 0 6px; }
+  label:first-child { margin-top: 0; }
+  input, select, textarea { width: 100%; font: inherit; font-size: 17px; color: var(--fg); background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  textarea { min-height: 84px; resize: vertical; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1 1 auto; }
+  .btn { font: inherit; font-size: 16px; padding: 12px 18px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,.1); color: var(--fg); flex: 0 0 auto; }
+  .btn.primary { background: var(--accent); border-color: transparent; font-weight: 600; }
+  .note { font-size: 14px; color: var(--dim); line-height: 1.55; margin-top: 8px; }
+  .note.warn { color: var(--warn); } .note.bad { color: var(--bad); } .note.ok { color: var(--ok); }
+  .bar { height: 8px; background: rgba(255,255,255,.1); border-radius: 8px; overflow: hidden; margin-top: 10px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .hear { font-size: 20px; min-height: 1.5em; padding: 10px 12px; background: rgba(0,0,0,.3); border-radius: 10px; margin-top: 8px; }
+  .check { display: flex; gap: 10px; align-items: center; color: var(--fg); }
+  .check input { width: 22px; height: 22px; }
+
+  /* ---------- PIN ---------- */
+  #pin { background: rgba(5,8,25,.92); gap: 18px; }
+  #pin input { width: 220px; text-align: center; font-size: 30px; letter-spacing: .4em; }
+
+  .toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.75); padding: 12px 18px; border-radius: 12px; font-size: 16px; max-width: 90vw; display: none; z-index: 9; }
+  .toast.on { display: block; }
+</style>
+</head>
+<body>
+
+<!-- 시작(첫 탭) 화면: 브라우저는 마이크/소리를 쓰려면 한 번의 터치가 필요합니다 -->
+<section id="start" class="screen on">
+  <svg class="holo dim closed" id="holoStart" viewBox="0 0 200 200" aria-hidden="true"></svg>
+  <h1 id="startTitle">우리집 AI</h1>
+  <p id="startMsg">화면을 한 번 눌러 시작하세요.</p>
+  <button class="big" id="startBtn">시작하기</button>
+</section>
+
+<!-- 대기 화면 -->
+<section id="idle" class="screen">
+  <div class="clock" id="clock">--:--</div>
+  <div class="date" id="date"></div>
+  <svg class="holo dim closed" id="holoIdle" viewBox="0 0 200 200" aria-hidden="true"></svg>
+  <div class="hint" id="idleHint"></div>
+</section>
+
+<!-- 대화 화면 -->
+<section id="talk" class="screen">
+  <button class="endbtn" id="endBtn" aria-label="대화 끝내기">✕</button>
+  <svg class="holo" id="holoTalk" viewBox="0 0 200 200" aria-hidden="true"></svg>
+  <div class="state" id="talkState">듣고 있어요</div>
+  <div class="captions"><div class="you" id="capYou"></div><div class="ai" id="capAi"></div></div>
+</section>
+
+<!-- 설정 화면 -->
+<section id="settings" class="screen">
+  <div class="wrap">
+    <h2>설정 <button class="btn primary" id="saveBtn">저장하고 닫기</button></h2>
+
+    <h3>1. 호출어 인식 모델 (태블릿 안에서만 동작)</h3>
+    <div class="card">
+      <div id="modelStatus" class="note">확인 중…</div>
+      <div class="bar"><i id="modelBar"></i></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="modelDl">인터넷에서 받기 (약 87MB)</button>
+        <button class="btn" id="modelFileBtn">내려받은 zip 파일 선택</button>
+        <input type="file" id="modelFile" accept=".zip,application/zip" hidden>
+      </div>
+      <div class="note">한국어 Vosk 소형 모델(vosk-model-small-ko-0.22)을 한 번만 받아 태블릿에 저장합니다. 와이파이에서 받으세요.</div>
+    </div>
+
+    <h3>2. 호출어</h3>
+    <div class="card">
+      <label>아이 모드 호출어</label>
+      <input id="s_wakeKid" placeholder="예: 별아">
+      <label>아이 모드 비슷하게 들리는 말 (쉼표로 구분, 선택)</label>
+      <input id="s_wakeKidAlt" placeholder="예: 벼라, 별 아">
+      <label>부모 모드 호출어 (아이에게 알려주지 마세요)</label>
+      <input id="s_wakeAdult" placeholder="예: 별이 어른 모드">
+      <label>부모 모드 비슷하게 들리는 말 (선택)</label>
+      <input id="s_wakeAdultAlt" placeholder="">
+      <label class="check"><input type="checkbox" id="s_grammar"> 호출어 집중 인식 (오인식이 줄어듭니다. 잘 안 되면 꺼보세요)</label>
+      <div id="vocabNote" class="note"></div>
+      <label>호출어 테스트: 아래에 태블릿이 알아들은 말이 표시됩니다 (태블릿 안에서만 처리)</label>
+      <div class="row"><button class="btn" id="testBtn">테스트 시작</button><div class="hear" id="testHear"></div></div>
+    </div>
+
+    <h3>3. AI</h3>
+    <div class="card">
+      <label>AI 이름</label>
+      <input id="s_aiName" placeholder="예: 별이">
+      <label>말투</label>
+      <input id="s_tone" placeholder="예: 다정하고 밝은 존댓말">
+      <label>목소리</label>
+      <select id="s_voice"></select>
+      <label>아이에 대해 AI가 알아도 되는 정보 (선택, 이름·주소·학교는 넣지 마세요)</label>
+      <input id="s_kidInfo" placeholder="예: 초등학교 2학년, 공룡을 좋아함">
+      <label>추가 지시 (선택)</label>
+      <textarea id="s_extra" placeholder="예: 숙제는 답을 바로 알려주지 말고 힌트를 주세요."></textarea>
+    </div>
+
+    <h3>4. Gemini 연결</h3>
+    <div class="card">
+      <label>Gemini API 키 (Google AI Studio에서 무료 발급)</label>
+      <div class="row"><input id="s_apiKey" type="password" autocomplete="off" placeholder="AIza…"><button class="btn" id="keyShow">보기</button></div>
+      <label>Live 모델</label>
+      <select id="s_modelSel"></select>
+      <input id="s_modelCustom" placeholder="직접 입력 (models/ 없이)" style="margin-top:8px;display:none">
+      <div class="row" style="margin-top:12px"><button class="btn" id="geminiTest">연결 테스트</button><div id="geminiNote" class="note"></div></div>
+      <div class="note warn">무료 등급에서는 대화 내용이 Google 서비스 개선에 쓰일 수 있습니다. 그래서 아이 이름·주소·학교 같은 정보는 말하지 않도록 AI에게 지시해 두었습니다.</div>
+    </div>
+
+    <h3>5. 동작</h3>
+    <div class="card">
+      <label>말이 없으면 대기 화면으로 돌아가기 (초)</label>
+      <input id="s_silence" type="number" min="5" max="120" step="1">
+      <label>밤 시간 화면 어둡게 (시작~끝 시각, 예: 21-7. 비우면 끔)</label>
+      <input id="s_night" placeholder="21-7">
+      <label class="check"><input type="checkbox" id="s_lite"> 가벼운 화면 (오래된 태블릿에서 화면이 버벅이면 켜세요: 빛 번짐·회전 효과 끔)</label>
+      <label>설정 잠금 PIN (숫자 4자리, 비우면 잠금 없음)</label>
+      <input id="s_pin" inputmode="numeric" maxlength="8" placeholder="">
+      <div class="note">설정은 대기 화면 오른쪽 아래 ⚙ 버튼을 1.5초 길게 누르면 열립니다.</div>
+    </div>
+
+    <h3>6. 집 난방기 (스마트라이프)</h3>
+    <div class="card">
+      <label>중계 주소 (태블릿 로컬 방식은 http://127.0.0.1:8765. 비우면 난방기 기능 끔)</label>
+      <input id="s_homeUrl" placeholder="http://127.0.0.1:8765" autocomplete="off">
+      <label>앱 비밀번호 (중계 프로그램이 알려 준 값)</label>
+      <div class="row"><input id="s_homeToken" type="password" autocomplete="off"><button class="btn" id="homeTokenShow">보기</button></div>
+      <label>기기 이름 (쉼표로 구분, 스마트라이프 앱의 기기 이름과 같게)</label>
+      <input id="s_homeDevices" placeholder="보일러, 거실 히터, 주방 히터">
+      <label>(클라우드 방식만) Tuya 체험판을 시작하거나 연장한 날. 로컬 방식이면 비워 두세요</label>
+      <input id="s_homeRenewed" type="date">
+      <div class="row" style="margin-top:12px"><button class="btn" id="homeTest">연결 테스트</button><div id="homeNote" class="note"></div></div>
+      <div class="note">아이 모드와 부모 모드 모두 난방기를 켜고 끄고 온도를 바꿀 수 있어요. 바꾸기 전에 AI가 한 번 확인하고, 허용 온도 범위는 중계 서버가 지켜요.</div>
+    </div>
+
+    <h3>정보</h3>
+    <div class="card"><div class="note" id="aboutNote"></div></div>
+  </div>
+</section>
+
+<!-- PIN 입력 -->
+<section id="pin" class="screen">
+  <div style="font-size:22px">설정 PIN</div>
+  <input id="pinInput" type="password" inputmode="numeric" maxlength="8">
+  <div class="row" style="gap:12px"><button class="btn" id="pinCancel">취소</button><button class="btn primary" id="pinOk">확인</button></div>
+</section>
+
+<div class="corner" id="corner"><span class="dot" id="micDot"></span><span id="cornerText"></span></div>
+<button class="gear" id="gear" aria-label="설정 (길게 누르기)"><span class="ring"></span>⚙</button>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

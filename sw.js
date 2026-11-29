@@ -1,0 +1,59 @@
+/* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
+const APP_CACHE = 'voice-ai-app-v4';
+const MODEL_CACHE = 'voice-ai-model';
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
+
+self.addEventListener('install', (e) => {
+  e.waitUntil((async () => {
+    const c = await caches.open(APP_CACHE);
+    await c.addAll(SHELL);
+    try { await c.add(new Request(VOSK, { mode: 'cors' })); } catch (err) {}
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    for (const k of await caches.keys()) if (k.startsWith('voice-ai-app-') && k !== APP_CACHE) await caches.delete(k);
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+
+  // 호출어 모델: 태블릿에 저장된 파일만 제공
+  if (url.origin === location.origin && url.pathname.includes('/model/')) {
+    e.respondWith((async () => {
+      const c = await caches.open(MODEL_CACHE);
+      return (await c.match(url.href)) || new Response('model not installed', { status: 404 });
+    })());
+    return;
+  }
+  // Vosk 라이브러리: 한 번 받으면 캐시 사용
+  if (url.href === VOSK) {
+    e.respondWith((async () => {
+      const c = await caches.open(APP_CACHE);
+      const hit = await c.match(VOSK);
+      if (hit) return hit;
+      const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(VOSK, r.clone()); return r;
+    })());
+    return;
+  }
+  // 앱 파일: 네트워크 우선(업데이트 반영), 실패하면 캐시
+  if (url.origin === location.origin) {
+    e.respondWith((async () => {
+      const c = await caches.open(APP_CACHE);
+      try {
+        const r = await fetch(req);
+        if (r.ok) c.put(req, r.clone());
+        return r;
+      } catch (err) {
+        return (await c.match(req, { ignoreSearch: true })) || (await c.match('index.html'));
+      }
+    })());
+  }
+});
