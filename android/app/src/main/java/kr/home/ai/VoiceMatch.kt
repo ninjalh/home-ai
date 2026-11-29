@@ -83,7 +83,7 @@ class VoiceMatch(private val dir: File) {
             if (f.isEmpty()) return f
             val d = f[0].size; val mean = FloatArray(d); val sd = FloatArray(d)
             for (r in f) for (k in 0 until d) mean[k] += r[k]
-            for (k in 0 until d) mean[k] /= f.size
+            for (k in 0 until d) mean[k] = mean[k] / f.size.toFloat()
             for (r in f) for (k in 0 until d) { val v = r[k] - mean[k]; sd[k] += v * v }
             for (k in 0 until d) sd[k] = sqrt(sd[k] / f.size) + 1e-3f
             return Array(f.size) { i -> FloatArray(d) { k -> (f[i][k] - mean[k]) / sd[k] } }
