@@ -60,7 +60,8 @@
   /* ---------- 대화 화면 ---------- */
   #talk { background: radial-gradient(ellipse at 50% 45%, #0d2a40, var(--bg1) 72%); }
   #talk .state { margin-top: 6vmin; font-size: min(5vmin, 40px); color: var(--dim); min-height: 1.4em; }
-  #talk .captions { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; text-align: center; font-size: min(4.2vmin, 34px); line-height: 1.45; }
+  #talk .captions { display: none; } /* 자막 숨김: 음성으로만 대답 */
+  #talk .captions-off { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; text-align: center; font-size: min(4.2vmin, 34px); line-height: 1.45; }
   #talk .captions .you { color: var(--dim); }
   #talk .captions .ai { color: var(--fg); margin-top: .4em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .endbtn { position: absolute; top: 4vmin; right: 4vmin; width: 9vmin; height: 9vmin; min-width: 56px; min-height: 56px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--fg); font-size: 28px; }
@@ -252,6 +253,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.4.1" defer></script>
+<script src="app.js?v=1.4.2" defer></script>
 </body>
 </html>

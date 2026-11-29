@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
