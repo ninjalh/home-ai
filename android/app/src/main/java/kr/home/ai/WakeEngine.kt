@@ -24,6 +24,8 @@ import kotlin.math.sqrt
 class WakeEngine(private val modelDir: File, private val onText: (String, Boolean) -> Unit, private val onLevel: (Float) -> Unit) {
     private var recognizer: OnlineRecognizer? = null
     @Volatile private var running = false
+    /** 호출어를 더 잘 듣도록 인식기에 미리 알려 주는 말 (한 줄에 하나) */
+    @Volatile var hotwords: String = ""
     private var worker: Thread? = null
 
     fun load() {
@@ -40,6 +42,8 @@ class WakeEngine(private val modelDir: File, private val onText: (String, Boolea
                 numThreads = 2,
                 provider = "cpu",
                 debug = false,
+                modelingUnit = "bpe",
+                bpeVocab = File(modelDir, "bpe.vocab").absolutePath,
             ),
             endpointConfig = EndpointConfig(
                 rule1 = EndpointRule(false, 1.2f, 0.0f),
@@ -47,7 +51,9 @@ class WakeEngine(private val modelDir: File, private val onText: (String, Boolea
                 rule3 = EndpointRule(false, 0.0f, 8.0f),
             ),
             enableEndpoint = true,
-            decodingMethod = "greedy_search",
+            decodingMethod = "modified_beam_search",
+            maxActivePaths = 4,
+            hotwordsScore = 3.0f,
         )
         recognizer = OnlineRecognizer(config = config)
     }
@@ -66,7 +72,7 @@ class WakeEngine(private val modelDir: File, private val onText: (String, Boolea
                 AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
             } catch (e: Exception) { Log.e("wake", "AudioRecord", e); running = false; return@thread }
             if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); running = false; return@thread }
-            val stream = rec.createStream()
+            val stream = rec.createStream(hotwords)
             val buf = ShortArray(1600) // 0.1초
             var last = ""
             var speech = 0.02f

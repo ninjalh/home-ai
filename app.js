@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -796,13 +796,20 @@ window.onAppWake = (text, final) => {
 };
 function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
 function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
+// 호출어 목록을 앱 인식기에 알려 줌 (그 말을 더 잘 받아 적도록)
+function appHotwords() {
+  if (!APP || !APP.setHotwords) return;
+  const f = wake.forms(), words = new Set();
+  for (const w of [...f.kid, ...f.adult]) { const t = (w || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim(); if (t) words.add(t); }
+  try { APP.setHotwords([...words].join('\n')); } catch (e) {}
+}
 function brightness(v) { if (APP) try { APP.setBrightness(v); } catch (e) {} }
 
 function goIdle() {
   if (APP) {
     show('idle'); audio.sink = null; closeMic(); stopClap();
     brightness(-1);
-    if (app.ready) { APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
+    if (app.ready) { appHotwords(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
     else corner('warn', '호출어 준비 중 · 화면을 눌러도 돼요');
     return;
   }
@@ -1155,7 +1162,7 @@ async function toggleTest() {
     if (APP) {
       if (!app.ready) { $('testHear').textContent = '호출어 모델 준비 중…'; await appPrepare(); }
       S = readSettings(); testing = true; $('testBtn').textContent = '테스트 중지'; $('testHear').textContent = '말해 보세요…';
-      APP.startWake(); return;
+      appHotwords(); APP.startWake(); return;
     }
     await startAudio(); await setMic(false);
     if (!wake.model) { $('testHear').textContent = '모델 불러오는 중…'; await wake.load(); }

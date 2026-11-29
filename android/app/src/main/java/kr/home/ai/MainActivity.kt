@@ -38,6 +38,7 @@ class MainActivity : Activity() {
             Triple("decoder.onnx", listOf("decoder.onnx"), 2844692L),
             Triple("joiner.onnx", listOf("joiner.onnx"), 2581421L),
             Triple("tokens.txt", listOf("tokens.txt"), 60246L),
+            Triple("bpe.vocab", listOf("bpe.vocab"), 132232L),
         )
     }
 
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
     private var wantWake = false
     @Volatile private var level = 0f
     private val exec = Executors.newSingleThreadExecutor() // 호출어 시작/멈춤 순서 보장
+    @Volatile private var pendingHotwords = ""
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -164,6 +166,7 @@ class MainActivity : Activity() {
                             onText = { t, f -> js("window.onAppWake && window.onAppWake(${JSONObject.quote(t)}, $f)") },
                             onLevel = { level = it })
                         e.load()
+                        e.hotwords = pendingHotwords
                         engine = e
                     }
                     js("window.onAppReady && window.onAppReady(true, '')")
@@ -177,6 +180,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 호출어 목록 (줄바꿈으로 구분). 다음 듣기 시작부터 적용 */
+        @JavascriptInterface fun setHotwords(words: String) { exec.execute { engine?.hotwords = words; pendingHotwords = words } }
 
         /** 화면 밝기 (0~1, 음수면 기기 설정을 따름) */
         @JavascriptInterface fun setBrightness(v: Float) {
