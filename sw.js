@@ -1,5 +1,5 @@
 /* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
-const APP_CACHE = 'voice-ai-app-v6';
+const APP_CACHE = 'voice-ai-app-v7';
 const MODEL_CACHE = 'voice-ai-model';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const VOSK = 'https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js';
@@ -34,13 +34,13 @@ self.addEventListener('fetch', (e) => {
     })());
     return;
   }
-  // Vosk 라이브러리: 한 번 받으면 캐시 사용
-  if (url.href === VOSK) {
+  // Vosk 라이브러리와 글꼴: 한 번 받으면 캐시 사용 (인터넷이 끊겨도 표시)
+  if (url.href === VOSK || url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     e.respondWith((async () => {
       const c = await caches.open(APP_CACHE);
-      const hit = await c.match(VOSK);
+      const hit = await c.match(req.url);
       if (hit) return hit;
-      const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(VOSK, r.clone()); return r;
+      const r = await fetch(req); if (r.ok || r.type === 'opaque') c.put(req.url, r.clone()); return r;
     })());
     return;
   }

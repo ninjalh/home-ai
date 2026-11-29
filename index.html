@@ -7,6 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>우리집 AI</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&display=swap" rel="stylesheet">
 <link rel="icon" href="icon-192.png">
 <style>
   :root {
@@ -14,11 +17,12 @@
     --accent: #2fa8d8; --accent2: #ff9ad5; --ok: #59e0a0; --warn: #ffcf5a; --bad: #ff6b7a;
     --card: rgba(255,255,255,.07); --line: rgba(255,255,255,.14);
   }
+  button { font-family: inherit; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body {
     background: radial-gradient(ellipse at 50% 30%, var(--bg2), var(--bg1) 70%);
-    color: var(--fg); font-family: system-ui, -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    color: var(--fg); font-family: "Gowun Dodum", system-ui, -apple-system, "Noto Sans KR", sans-serif;
     user-select: none;
   }
   .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; }
@@ -120,7 +124,6 @@
 <!-- 대기 화면 -->
 <section id="idle" class="screen">
   <svg class="holo dim closed" id="holoIdle" viewBox="0 0 200 200" aria-hidden="true"></svg>
-  <div class="hint" id="idleHint"></div>
 </section>
 
 <!-- 대화 화면 -->

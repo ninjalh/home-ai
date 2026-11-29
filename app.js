@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.3.4';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -67,8 +67,6 @@ function tickClock() {
 }
 setInterval(tickClock, 10000); tickClock();
 function idleHint() {
-  $('idleHint').innerHTML = '“<b></b>” 하고 부르거나 얼굴을 눌러 보세요';
-  $('idleHint').querySelector('b').textContent = S.wakeKid;
 }
 
 /* ------------------------------------------------------------------ 오디오 입력 */
