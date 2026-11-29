@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -31,8 +31,9 @@ const VOICES = [
   ['Fenrir', 'Fenrir (힘참)'], ['Orus', 'Orus (단단함)'],
 ];
 const DEFAULTS = {
-  wakeKid: '별아', wakeKidAlt: '벼라, 별 아', wakeAdult: '별이 어른 모드', wakeAdultAlt: '',
-  grammar: true, aiName: '별이', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '', extra: '',
+  // 부모 모드 호출어는 아이에게 숨기는 값이라 공개 저장소 기본값에 넣지 않음 (설정에서 직접 입력)
+  wakeKid: '딱지', wakeKidAlt: '딱쥐, 딱이, 딱치', wakeAdult: '', wakeAdultAlt: '',
+  grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
   homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
@@ -1182,6 +1183,12 @@ function refreshVocabNote() {
 // 진단 정보: 호출어가 안 될 때 원인을 찾기 위해 설정 화면에 표시하고 복사할 수 있게 함
 function diagText() {
   const st = wake.stats, sec = (n) => (n / 16000).toFixed(0) + '초';
+  if (APP) {
+    // 앱에서는 호출어를 앱이 직접 듣기 때문에 웹 인식기(엔진·모델 표시)는 쓰지 않음
+    let lv = 0, vc = 0; try { lv = APP.level(); vc = APP.voiceCount(); } catch (e) {}
+    return '버전 ' + APP_VERSION + ' · 앱 ' + APP.version() + (app.ready ? ' · 호출어 준비됨' : ' · 호출어 준비 안 됨') + ' · 등록된 목소리 ' + vc + '개\n'
+      + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음');
+  }
   const lines = [
     '버전 ' + APP_VERSION + (APP ? ' · 앱 ' + APP.version() + (app.ready ? ' (호출어 준비됨)' : ' (준비 안 됨)') : '') + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
     '마이크 ' + (audio.ctx ? audio.ctx.sampleRate + 'Hz, ' + (audio.ctx.state) + (audio.aec ? ', 통화용 처리' : ', 원래 소리') : '꺼짐') + ' · 소리 크기 ' + audio.inLevel.toFixed(3) + ' · 보내는 곳 ' + (audio.sink || '없음') + ' · 인식기 ' + (wake.rec ? '켜짐' : '꺼짐'),
