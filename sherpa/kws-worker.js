@@ -15,7 +15,7 @@ const queue = [];
 const PRE = 16000 * 0.3;          // 말 시작 전 0.3초도 함께 넣음
 const HANG = 16000 * 0.6;         // 소리가 작아진 뒤 0.6초가 지나면 말이 끝난 것으로 봄
 const MAXSEG = 16000 * 2.2;       // 한 번에 받아 적는 최대 길이
-const STALE = 1200;               // 이보다 오래 밀린 소리는 새 말의 시작으로 쓰지 않음 (ms)
+const STALE = 2500;               // 이보다 오래 밀린 소리는 새 말의 시작으로 쓰지 않음 (ms)
 let pre = [], preLen = 0, state = 'idle', quiet = 0, segLen = 0, floor = 0.003, lastText = '';
 
 function post(o) { postMessage(o); }

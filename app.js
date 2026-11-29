@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.8';
+const APP_VERSION = '1.4.9';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -128,10 +128,25 @@ function resampleTo16k(f32, rate) {
 }
 
 let voskBuf = [], voskLen = 0;
+// 진단용 녹음: 인식기가 받는 소리를 6초 동안 그대로 WAV 파일로 저장 (태블릿에 저장만 하고 어디에도 보내지 않음)
+let rec5 = null, rec5n = 0;
+function finishRec5() {
+  const chunks = rec5; rec5 = null;
+  const n = chunks.reduce((a, c) => a + c.length, 0), buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, n * 2, true);
+  let o = 44; for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) dv.setInt16(o, Math.max(-1, Math.min(1, c[i])) * 32767, true);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  a.download = 'hoclueo-test-' + Date.now() + '.wav'; document.body.appendChild(a); a.click(); a.remove();
+  $('recBtn').disabled = false; $('recBtn').textContent = '6초 녹음해서 파일로 저장';
+  toast('녹음 파일을 저장했어요 (다운로드 폴더).');
+}
 function onMic(f32) {
   let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   audio.inLevel = audio.inLevel * 0.6 + Math.sqrt(sum / f32.length) * 0.4;
   const sink = audio.sink;
+  if (rec5) { rec5.push(f32.slice(0)); rec5n += f32.length; if (rec5n >= 16000 * 6) finishRec5(); }
   if (sink === 'vosk' || sink === 'test') {
     // 호출어 감지: 태블릿 안의 인식기로만 전달됩니다 (네트워크 전송 없음)
     if (wake.worker) { if (wake.rec) wake.worker.postMessage({ cmd: 'audio', pcm: f32, t: Date.now() }, [f32.buffer]); return; }
@@ -1060,6 +1075,10 @@ $('keyShow').onclick = () => { const i = $('s_apiKey'); i.type = i.type === 'pas
 for (const id of ['s_wakeKid', 's_wakeKidAlt', 's_wakeAdult', 's_wakeAdultAlt']) $(id).addEventListener('input', refreshVocabNote);
 $('s_grammar').onchange = $('s_wakeSens').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
 $('testBtn').onclick = toggleTest;
+$('recBtn').onclick = async () => {
+  try { await startAudio(); } catch (e) { toast('마이크를 켜지 못했어요'); return; }
+  rec5 = []; rec5n = 0; $('recBtn').disabled = true; $('recBtn').textContent = '녹음 중… "지지야"라고 두세 번 불러 주세요';
+};
 $('diagCopy').onclick = async () => { const t = diagText(); try { await navigator.clipboard.writeText(t); toast('복사했어요. 대화창에 붙여 넣어 보내 주세요.'); } catch (e) { toast('복사하지 못했어요. 화면의 글자를 그대로 알려 주세요.'); } };
 $('homeTokenShow').onclick = () => { const i = $('s_homeToken'); i.type = i.type === 'password' ? 'text' : 'password'; $('homeTokenShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
 $('homeTest').onclick = async () => {
