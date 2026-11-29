@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.4.4';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -54,7 +54,7 @@ function show(name) {
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('on', el.id === name);
   current = name;
   $('gear').style.display = (name === 'idle') ? '' : 'none';
-  $('corner').style.display = (name === 'idle' || name === 'talk') ? '' : 'none';
+  $('corner').style.display = (name === 'idle') ? '' : 'none'; // 대화 중에는 얼굴만
   $('miniClock').style.display = (name === 'idle') ? '' : 'none';
   $('verLabel').style.display = (name === 'idle' || name === 'start') ? '' : 'none';
 }

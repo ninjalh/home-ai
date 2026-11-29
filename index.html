@@ -59,7 +59,8 @@
 
   /* ---------- 대화 화면 ---------- */
   #talk { background: radial-gradient(ellipse at 50% 45%, #0d2a40, var(--bg1) 72%); }
-  #talk .state { margin-top: 6vmin; font-size: min(5vmin, 40px); color: var(--dim); min-height: 1.4em; }
+  #talk .state { display: none; } /* 상태 글씨 숨김: 얼굴만 보이게 */
+  #talk .holo { width: min(88vmin, 860px); margin-top: 0; }
   #talk .captions { display: none; } /* 자막 숨김: 음성으로만 대답 */
   #talk .captions-off { position: absolute; left: 6vw; right: 6vw; bottom: 5vh; text-align: center; font-size: min(4.2vmin, 34px); line-height: 1.45; }
   #talk .captions .you { color: var(--dim); }
@@ -253,6 +254,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.4.3" defer></script>
+<script src="app.js?v=1.4.4" defer></script>
 </body>
 </html>
