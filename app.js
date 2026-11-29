@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -826,7 +826,7 @@ function goIdle() {
 
 async function startTalk(mode) {
   if (talk.active) return;
-  talk.active = true; talk.mode = mode; talk.endRequested = false; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
+  talk.active = true; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
   $('capYou').textContent = ''; $('capAi').textContent = '';
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
@@ -847,8 +847,24 @@ async function startTalk(mode) {
     const quiet = Date.now() - talk.lastActivity;
     if (talk.busy) return; // 난방기 명령 처리 중에는 기다림
     if (!live.speaking && quiet > (Math.max(5, +S.silence || 12) * 1000)) endTalk(true);
-    if (talk.endRequested && !live.speaking && quiet > 1200) endTalk(true);
+    if (talk.endRequested && !live.speaking && Date.now() - (talk.lastAiEnd || 0) > 700 && (quiet > 1200 || talk.bye)) {
+      // 끝인사를 들었으면: AI 가 작별 인사를 마쳤거나, 4초 안에 아무 말도 안 하면 바로 끝냄
+      if (!talk.bye || talk.lastAiEnd > talk.bye || Date.now() - talk.bye > 4000) endTalk(true);
+    }
   }, 400);
+}
+
+// 끝인사를 들으면 AI 의 작별 인사가 끝나는 대로 대기 화면으로 (AI 가 종료 도구를 안 불러도)
+const BYE = /(잘\s*가|잘\s*있어|안녕히|바이\s*바이|빠이|다음에\s*(또\s*)?(봐|보자|얘기|이야기)|이제\s*(됐어|그만|끝)|그만\s*(할래|하자|얘기)|끝\s*(낼게|내자|낼래|이야|할게|하자)|대화\s*끝|잘\s*자|굿\s*나잇|수고했어)/;
+function isBye(text) {
+  const t = (text || '').trim();
+  if (BYE.test(t)) return true;
+  // "안녕" 은 대화 시작 인사일 수도 있으니, 대화가 좀 지난 뒤 짧게 말했을 때만
+  return /안녕/.test(t) && t.replace(/\s/g, '').length <= 8 && Date.now() - talk.startedAt > 8000;
+}
+function byeHeard() {
+  if (talk.bye) return; talk.bye = Date.now();
+  talk.endRequested = true;
 }
 
 function onLive(ev) {
@@ -859,10 +875,11 @@ function onLive(ev) {
       talk.lastActivity = Date.now();
       if (talk.newTurn) { talk.youText = ''; talk.aiText = ''; $('capAi').textContent = ''; talk.newTurn = false; }
       talk.youText += ev.text; $('capYou').textContent = talk.youText.trim();
+      if (isBye(talk.youText)) byeHeard();
       break;
     case 'ai': talk.lastActivity = Date.now(); talk.aiText += ev.text; $('capAi').textContent = talk.aiText.trim(); break;
     case 'audio': talk.lastActivity = Date.now(); setTalkState('speaking', ''); break;
-    case 'drained': talk.lastActivity = Date.now(); setTalkState('listening', '듣고 있어요'); break;
+    case 'drained': talk.lastActivity = Date.now(); talk.lastAiEnd = Date.now(); setTalkState('listening', '듣고 있어요'); break;
     case 'turnComplete': talk.newTurn = true; talk.lastActivity = Date.now(); break;
     case 'interrupted': talk.lastActivity = Date.now(); setTalkState('listening', '듣고 있어요'); break;
     case 'end': talk.endRequested = true; talk.lastActivity = Date.now(); break;
