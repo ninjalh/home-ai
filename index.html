@@ -237,6 +237,13 @@
     </div>
     </div>
 
+    <h3>날씨</h3>
+    <div class="card">
+      <label>우리 동네 (날씨를 물으면 이곳 날씨를 알려 줘요)</label>
+      <input id="s_weatherPlace" placeholder="예: 경기도 화성시 병점구">
+      <div class="note">날씨는 Open-Meteo(무료)에서 가져와요. 동네 위치(좌표)만 보내고 다른 정보는 보내지 않아요.</div>
+    </div>
+
     <h3>기억한 메모</h3>
     <div class="card">
       <div class="note">대화 중에 "기억해 둬"라고 한 내용이에요. 이 태블릿에만 저장되고, 물어볼 때만 Gemini 에 보내져요.</div>
@@ -301,6 +308,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.12.0" defer></script>
+<script src="app.js?v=1.13.0" defer></script>
 </body>
 </html>

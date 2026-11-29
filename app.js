@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -787,6 +787,62 @@ const memos = {
   },
 };
 
+/* ------------------------------------------------------------------ 날씨 (Open-Meteo: 키 없이 무료, 위치 좌표만 보냄) */
+const WCODE = { 0: '맑음', 1: '대체로 맑음', 2: '구름 조금', 3: '흐림', 45: '안개', 48: '짙은 안개', 51: '약한 이슬비', 53: '이슬비', 55: '강한 이슬비', 56: '어는 이슬비', 57: '어는 이슬비',
+  61: '약한 비', 63: '비', 65: '강한 비', 66: '어는 비', 67: '어는 비', 71: '약한 눈', 73: '눈', 75: '많은 눈', 77: '싸락눈', 80: '약한 소나기', 81: '소나기', 82: '강한 소나기',
+  85: '약한 눈보라', 86: '눈보라', 95: '뇌우', 96: '우박 동반 뇌우', 99: '강한 우박 동반 뇌우' };
+const weather = {
+  tools() {
+    return [{ name: 'get_weather', description: '날씨, 기온, 비·눈 올 확률, 미세먼지를 실제로 조회한다. 오늘·내일·모레 예보 포함. place 를 비우면 우리 집 동네 날씨.',
+      parameters: { type: 'OBJECT', properties: { place: { type: 'STRING', description: '다른 지역을 물었을 때만 지역 이름 (예: 부산, 제주)' } } } }];
+  },
+  has: (name) => name === 'get_weather',
+  async geocode(q) {
+    const tries = [q, q.replace(/(특별시|광역시|특별자치시|특별자치도|도|시|군|구|읍|면|동)$/, ''), q.split(/\s+/).pop()];
+    for (const t of tries) {
+      if (!t) continue;
+      try {
+        const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=ko&name=' + encodeURIComponent(t));
+        const j = await r.json();
+        if (j.results && j.results[0]) return { lat: j.results[0].latitude, lon: j.results[0].longitude, name: j.results[0].name };
+      } catch (e) {}
+    }
+    return null;
+  },
+  grade(pm10, pm25) {
+    const g10 = pm10 == null ? -1 : pm10 <= 30 ? 0 : pm10 <= 80 ? 1 : pm10 <= 150 ? 2 : 3;
+    const g25 = pm25 == null ? -1 : pm25 <= 15 ? 0 : pm25 <= 35 ? 1 : pm25 <= 75 ? 2 : 3;
+    return ['좋음', '보통', '나쁨', '매우 나쁨'][Math.max(g10, g25)] || '알 수 없음';
+  },
+  async call(name, args) {
+    let lat = +S.weatherLat, lon = +S.weatherLon, place = S.weatherPlace || '우리 동네';
+    if (args.place && String(args.place).trim()) {
+      const g = await this.geocode(String(args.place).trim());
+      if (!g) return { ok: false, message: '"' + args.place + '" 위치를 찾지 못했어요' };
+      lat = g.lat; lon = g.lon; place = args.place;
+    }
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const q = 'latitude=' + lat + '&longitude=' + lon + '&timezone=Asia%2FSeoul';
+      const [w, a] = await Promise.all([
+        fetch('https://api.open-meteo.com/v1/forecast?' + q + '&forecast_days=3&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&hourly=temperature_2m,precipitation_probability,weather_code', { signal: ctl.signal }).then((r) => r.json()),
+        fetch('https://air-quality-api.open-meteo.com/v1/air-quality?' + q + '&current=pm10,pm2_5', { signal: ctl.signal }).then((r) => r.json()).catch(() => null),
+      ]);
+      const c = w.current || {}, d = w.daily || {}, h = w.hourly || {};
+      const days = (d.time || []).map((t, i) => ({ day: ['오늘', '내일', '모레'][i] || t, date: t, sky: WCODE[d.weather_code[i]] || '', max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], rainChance: d.precipitation_probability_max[i], rainMm: d.precipitation_sum[i] }));
+      // 지금부터 12시간, 3시간 간격
+      const now = Date.now(), hours = [];
+      (h.time || []).forEach((t, i) => { const ms = new Date(t + ':00+09:00').getTime(); const hr = +t.slice(11, 13); if (ms >= now - 3600e3 && hours.length < 5 && hr % 3 === 0) hours.push({ time: (t.slice(0, 10) === (d.time || [])[0] ? '오늘 ' : '내일 ') + hr + '시', temp: h.temperature_2m[i], rainChance: h.precipitation_probability[i], sky: WCODE[h.weather_code[i]] || '' }); });
+      const ac = (a && a.current) || {};
+      return { ok: true, place, now: { sky: WCODE[c.weather_code] || '', temp: c.temperature_2m, feelsLike: c.apparent_temperature, humidity: c.relative_humidity_2m, windMs: c.wind_speed_10m != null ? Math.round(c.wind_speed_10m / 3.6 * 10) / 10 : null },
+        dust: { pm10: ac.pm10, pm25: ac.pm2_5, grade: this.grade(ac.pm10, ac.pm2_5) }, days, nextHours: hours,
+        hint: '온도는 섭씨. 짧게 핵심만 말하고, 비 올 확률이 높으면 우산, 미세먼지가 나쁨 이상이면 마스크를 챙기라고 말해 줘.' };
+    } catch (e) {
+      return { ok: false, message: e.name === 'AbortError' ? '날씨 서버가 응답하지 않아요' : '날씨를 가져오지 못했어요 (인터넷 확인)' };
+    } finally { clearTimeout(to); }
+  },
+};
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -796,6 +852,7 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  common.push('날씨, 기온, 비, 눈, 미세먼지를 물으면 "알 수 없다"고 하지 말고 반드시 get_weather 도구로 실제 날씨를 조회해서 알려 줘. 우리 집 동네는 ' + (S.weatherPlace || '설정한 동네') + '야.');
   common.push('오늘은 ' + memos.today() + '이야. 사용자가 "기억해 둬", "메모해 줘"라고 하면 remember 도구로 저장하고 짧게 "기억했어요"라고 말해. 전에 말해 둔 것을 물으면 recall 로 찾아서 알려 줘. 유통기한처럼 날짜가 있으면 오늘 날짜와 비교해서 며칠 남았는지도 알려 줘. 다 쓴 것이나 지워 달라는 것은 forget 으로 지워.');
   if (phones.on()) common.push('누가 "OO 폰 찾아줘", "내 핸드폰 어디 있어"처럼 휴대폰을 찾으면 find_phone 도구로 그 폰을 울려. 누구 폰인지 모르면 누구 폰인지 한 번만 물어봐. 폰 주인 이름은 도구에만 넣고 대답에서는 되도록 "폰"이라고만 말해.');
   if (music.on()) common.push('사용자가 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
@@ -850,7 +907,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools(), memos.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools(), memos.tools(), weather.tools()) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -901,7 +958,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        (memos.has(fc.name) ? memos.call(fc.name, fc.args || {}) : phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
+        (weather.has(fc.name) ? weather.call(fc.name, fc.args || {}) : memos.has(fc.name) ? memos.call(fc.name, fc.args || {}) : phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });
@@ -1297,7 +1354,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -1322,6 +1379,7 @@ function readSettings() {
   if (n.model === 'custom') n.model = 'custom';
   if (!n.wakeKid) n.wakeKid = DEFAULTS.wakeKid;
   n.phones = readPhones();
+  if (n.weatherPlace !== S.weatherPlace) n._placeChanged = true;
   return n;
 }
 // 저장소 확인이 멈추면 기다리지 않고 넘어감
@@ -1412,7 +1470,16 @@ function openSettings(firstRun) {
 }
 async function closeSettings() {
   stopTest(); if (clapTesting) $('clapTest').click();
-  S = readSettings(); store.set(S); applyLite();
+  S = readSettings();
+  if (S._placeChanged) {
+    delete S._placeChanged;
+    const place = S.weatherPlace;
+    if (place) weather.geocode(place).then((g) => {
+      if (g) { S.weatherLat = g.lat; S.weatherLon = g.lon; store.set(S); toast('날씨 위치를 "' + place + '"(으)로 바꿨어요'); }
+      else toast('"' + place + '" 위치를 찾지 못했어요. 시·구 이름을 조금 다르게 써 보세요', 7000);
+    });
+  }
+  store.set(S); applyLite();
   if (!APP && S.trigger === 'voice' && audio.ctx && !wake.model) { try { await wake.load(); } catch (e) { toast(e.message); } }
   if (audio.ctx) { wake.onDetect = (who) => startTalk(who); goIdle(); }
   else { show('start'); boot(); }
