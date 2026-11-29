@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.9';
+const APP_VERSION = '1.5.0';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -98,23 +98,39 @@ registerProcessor('cap', Cap);`;
 
 async function startAudio() {
   if (audio.ctx) { await audio.ctx.resume(); await audio.outCtx.resume(); return; }
-  audio.stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: true }, // 잡음 제거는 음성 인식 정확도를 떨어뜨려서 끔
-  });
   try { audio.ctx = new AudioContext({ sampleRate: 16000 }); } catch (e) { audio.ctx = new AudioContext(); }
   const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
   await audio.ctx.audioWorklet.addModule(url);
-  const src = audio.ctx.createMediaStreamSource(audio.stream);
   audio.node = new AudioWorkletNode(audio.ctx, 'cap');
   audio.node.port.onmessage = (e) => onMic(resampleTo16k(e.data, audio.ctx.sampleRate));
-  src.connect(audio.node);
+  await openMic(false);
   // 워클릿이 멈추지 않도록 무음으로 출력에 연결
   const mute = audio.ctx.createGain(); mute.gain.value = 0; audio.node.connect(mute).connect(audio.ctx.destination);
 
   try { audio.outCtx = new AudioContext({ sampleRate: 24000 }); } catch (e) { audio.outCtx = new AudioContext(); }
   audio.analyser = audio.outCtx.createAnalyser(); audio.analyser.fftSize = 512;
   audio.analyser.connect(audio.outCtx.destination);
-  audio.stream.getAudioTracks()[0].addEventListener('ended', () => { corner('bad', '마이크가 꺼졌어요'); });
+}
+
+// 마이크 처리 방식 바꾸기
+// 호출어 대기: 안드로이드의 통화용 소리 처리(에코 제거)를 끈 원래 소리. 통화용 처리는 조용한 부분을 0으로 잘라 내고
+//   말소리를 뭉개서 호출어 인식기가 거의 못 알아들음 (2026-11-29 태블릿 녹음으로 확인)
+// 대화 중: AI 목소리가 다시 마이크로 들어가지 않도록 에코 제거를 켬
+let micBusy = Promise.resolve();
+function setMic(aec) {
+  micBusy = micBusy.then(() => (audio.ctx && audio.aec !== aec ? openMic(aec) : null)).catch((e) => console.warn('mic', e));
+  return micBusy;
+}
+async function openMic(aec) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: aec, noiseSuppression: false, autoGainControl: aec },
+  });
+  if (audio.src) { try { audio.src.disconnect(); } catch (e) {} }
+  if (audio.stream) for (const t of audio.stream.getTracks()) t.stop();
+  audio.stream = stream; audio.aec = aec;
+  audio.src = audio.ctx.createMediaStreamSource(stream);
+  audio.src.connect(audio.node);
+  stream.getAudioTracks()[0].addEventListener('ended', () => { if (audio.stream === stream) corner('bad', '마이크가 꺼졌어요'); });
 }
 
 function resampleTo16k(f32, rate) {
@@ -722,7 +738,7 @@ function setTalkState(cls, text) {
 
 function goIdle() {
   show('idle'); idleHint();
-  audio.sink = null;
+  audio.sink = null; setMic(false);
   if (wake.model) { wake.start(); audio.sink = 'vosk'; corner('ok', wake.kind === 'ko' ? '호출어 기다리는 중 · 태블릿 안에서만 처리' : '호출어 기다리는 중 · 예전 모델 (설정에서 정확한 모델을 받아 주세요)'); }
   else corner('warn', '호출어 모델 없음');
 }
@@ -734,6 +750,7 @@ async function startTalk(mode) {
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
+  setMic(true);
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
   try {
@@ -1024,7 +1041,7 @@ function diagText() {
   const st = wake.stats, sec = (n) => (n / 16000).toFixed(0) + '초';
   const lines = [
     '버전 ' + APP_VERSION + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
-    '마이크 ' + (audio.ctx ? audio.ctx.sampleRate + 'Hz, ' + (audio.ctx.state) : '꺼짐') + ' · 소리 크기 ' + audio.inLevel.toFixed(3) + ' · 보내는 곳 ' + (audio.sink || '없음') + ' · 인식기 ' + (wake.rec ? '켜짐' : '꺼짐'),
+    '마이크 ' + (audio.ctx ? audio.ctx.sampleRate + 'Hz, ' + (audio.ctx.state) + (audio.aec ? ', 통화용 처리' : ', 원래 소리') : '꺼짐') + ' · 소리 크기 ' + audio.inLevel.toFixed(3) + ' · 보내는 곳 ' + (audio.sink || '없음') + ' · 인식기 ' + (wake.rec ? '켜짐' : '꺼짐'),
   ];
   if (st) lines.push('받은 소리 ' + sec(st.recv) + ' · 인식한 소리 ' + sec(st.fed) + ' · 놓친 소리 ' + sec(st.drop) + ' · 처리 속도 ' + (st.fed ? (st.ms / 1000 / (st.fed / 16000)).toFixed(2) + '배' : '-') + ' · 최대 크기 ' + st.peak.toFixed(3) + (st.gain ? ' · 키움 ' + st.gain.toFixed(1) + '배' : '') + ' · 소음 ' + st.floor.toFixed(4) + (st.active ? ' · 말 듣는 중' : '') + ' · 받아 적은 횟수 ' + st.texts + (st.last ? ' · 마지막: ' + st.last : ''));
   else if (wake.kind === 'ko') lines.push('인식기에서 아직 소식이 없어요');
@@ -1036,7 +1053,7 @@ let testing = false, testMeter = null;
 async function toggleTest() {
   if (testing) { stopTest(); return; }
   try {
-    await startAudio();
+    await startAudio(); await setMic(false);
     if (!wake.model) { $('testHear').textContent = '모델 불러오는 중…'; await wake.load(); }
     S = readSettings();
     testing = true; $('testBtn').textContent = '테스트 중지';
