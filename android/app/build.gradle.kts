@@ -20,6 +20,7 @@ android {
             val ks = System.getenv("KEYSTORE_FILE")
             if (ks != null && file(ks).exists()) {
                 storeFile = file(ks)
+                storeType = "pkcs12"
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = "homeai"
                 keyPassword = System.getenv("KEYSTORE_PASSWORD")

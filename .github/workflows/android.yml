@@ -54,6 +54,19 @@ jobs:
           echo "== OnlineRecognizer.kt"
           sed -n 1,140p /tmp/sherpa-src/sherpa-onnx/kotlin-api/OnlineRecognizer.kt
 
+      - name: 서명 키 준비 (저장소 Secrets 에 SIGNING_SEED 가 있을 때만)
+        env:
+          SIGNING_SEED: ${{ secrets.SIGNING_SEED }}
+        run: |
+          set -e
+          if [ -z "$SIGNING_SEED" ]; then echo "SIGNING_SEED 없음: 빌드마다 바뀌는 임시 키로 서명"; exit 0; fi
+          pip install -q 'cryptography>=44'
+          STORE_PASS=$(printf '%s' "$SIGNING_SEED" | sha256sum | cut -c1-32)
+          echo "::add-mask::$STORE_PASS"
+          STORE_PASS=$STORE_PASS python3 -I android/make_key.py "$RUNNER_TEMP/key.p12"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/key.p12" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+
       - name: APK 만들기
         working-directory: android
         env:
