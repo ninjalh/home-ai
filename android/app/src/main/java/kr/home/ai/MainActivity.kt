@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private val exec = Executors.newSingleThreadExecutor() // 호출어 시작/멈춤 순서 보장
     @Volatile private var pendingHotwords = ""
     private val bt by lazy { Bt(applicationContext) }
+    private val media by lazy { Media(this) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -187,6 +188,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 음악(지니뮤직) 조절: 결과는 JSON 문자열 */
+        @JavascriptInterface fun mediaKey(action: String): String = try { media.key(action).toString() } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()).toString() }
+        @JavascriptInterface fun mediaSearch(q: String): String = try { media.search(q).toString() } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()).toString() }
+        @JavascriptInterface fun mediaVolume(level: Int, delta: Int): String = try { media.volume(level, delta).toString() } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()).toString() }
+        @JavascriptInterface fun mediaPauseIfPlaying(): Boolean = try { media.pauseIfPlaying() } catch (e: Exception) { false }
+        @JavascriptInterface fun mediaInfo(): String = try { JSONObject().put("playing", media.playing()).put("genie", media.genieInstalled()).toString() } catch (e: Exception) { "{}" }
         /** 블루투스: 페어링된 기기 목록(JSON), 연결/해제는 결과를 window.onAppBt(id, json) 으로 돌려줌 */
         @JavascriptInterface fun btList(): String = try { bt.list().toString() } catch (e: Exception) { "{\"ok\":false}" }
         @JavascriptInterface fun btConnect(id: Int, name: String) { thread { val r = try { bt.connect(name) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }

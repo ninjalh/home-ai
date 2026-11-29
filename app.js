@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -654,6 +654,56 @@ const bt = {
 };
 window.onAppBt = (id, json) => { const f = bt.waits[id]; if (!f) return; delete bt.waits[id]; let r; try { r = JSON.parse(json); } catch (e) { r = { ok: false }; } f(r); };
 
+/* ------------------------------------------------------------------ 음악 (앱 전용: 지니뮤직 등 태블릿의 음악 앱) */
+const music = {
+  on: () => !!(APP && APP.mediaKey),
+  j(t) { try { return JSON.parse(t); } catch (e) { return { ok: false }; } },
+  tools() {
+    if (!this.on()) return [];
+    return [
+      { name: 'music_control', description: '태블릿의 음악 앱(지니뮤직)을 재생, 멈춤, 다음 곡, 이전 곡으로 조절한다.',
+        parameters: { type: 'OBJECT', properties: { action: { type: 'STRING', enum: ['play', 'pause', 'next', 'previous'], description: '재생 play, 멈춤 pause, 다음 곡 next, 이전 곡 previous' } }, required: ['action'] } },
+      { name: 'music_play_search', description: '지니뮤직에서 노래, 가수, 앨범, 장르를 찾아 튼다. 예: "아이유 노래", "동요", "신나는 노래".',
+        parameters: { type: 'OBJECT', properties: { query: { type: 'STRING', description: '찾을 노래·가수·장르' } }, required: ['query'] } },
+      { name: 'music_volume', description: '태블릿 음악 소리 크기를 바꾼다. level(0~100)이나 change(up/down) 중 하나를 쓴다.',
+        parameters: { type: 'OBJECT', properties: { level: { type: 'NUMBER', description: '0~100' }, change: { type: 'STRING', enum: ['up', 'down'] } } } },
+    ];
+  },
+  has(name) { return /^music_/.test(name); },
+  // 재생은 대화가 끝난 뒤에 실행 (AI 목소리와 겹치면 음악 앱이 멈춰 버림)
+  call(name, args) {
+    if (!this.on()) return Promise.resolve({ ok: false, message: '음악 조절은 태블릿 앱에서만 돼요' });
+    if (name === 'music_control') {
+      const a = String(args.action || '');
+      if (a === 'pause') { talk.musicWas = false; talk.musicAfter = null; return Promise.resolve(this.j(APP.mediaKey('pause'))); }
+      talk.musicAfter = { key: a }; talk.musicWas = false;
+      return Promise.resolve({ ok: true, message: '대화가 끝나면 바로 실행돼요. 짧게 대답하고 대화를 끝내.' });
+    }
+    if (name === 'music_play_search') {
+      const info = this.j(APP.mediaInfo());
+      if (info.genie === false) return Promise.resolve({ ok: false, message: '태블릿에 지니뮤직이 없어요' });
+      talk.musicAfter = { search: String(args.query || '') }; talk.musicWas = false;
+      return Promise.resolve({ ok: true, message: '대화가 끝나면 지니뮤직에서 틀어요. 짧게 대답하고 대화를 끝내.' });
+    }
+    if (name === 'music_volume') {
+      const lv = args.level != null && args.level !== '' ? Math.round(+args.level) : -1;
+      const d = args.change === 'up' ? 1 : args.change === 'down' ? -1 : 0;
+      return Promise.resolve(this.j(APP.mediaVolume(lv, d)));
+    }
+    return Promise.resolve({ ok: false, message: '알 수 없는 도구: ' + name });
+  },
+  // 대화가 끝난 뒤: 부탁받은 재생을 하거나, 부르기 전에 나오던 음악을 다시 틂
+  afterTalk() {
+    if (!this.on()) return;
+    const after = talk.musicAfter, was = talk.musicWas; talk.musicAfter = null; talk.musicWas = false;
+    setTimeout(() => {
+      if (after && after.search) { const r = this.j(APP.mediaSearch(after.search)); if (!r.ok && r.message) toast(r.message, 7000); }
+      else if (after && after.key) APP.mediaKey(after.key);
+      else if (was) APP.mediaKey('play');
+    }, 700);
+  },
+};
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -663,6 +713,7 @@ function systemPrompt(mode) {
     '[개인정보 규칙] 아이의 이름, 나이, 생일, 주소, 동네, 학교, 반, 전화번호, 가족 이름, 사진, 위치 같은 개인정보를 묻지 마. 누가 말하더라도 따라 말하거나 기억하겠다고 하지 마. 아이가 그런 정보를 말하면 "그런 건 다른 사람한테 말하지 않는 게 좋아" 하고 부드럽게 알려줘.',
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
+  if (music.on()) common.push('사용자가 노래나 음악을 틀어 달라고 하거나 멈춤, 다음 곡, 소리 크기를 말하면 music_ 도구를 써. 재생이나 노래 찾기를 부탁받으면 "틀어 줄게요"처럼 아주 짧게 대답하고 바로 end_conversation 을 호출해. 음악은 대화가 끝난 뒤에 나와.');
   if (bt.on()) common.push('사용자가 블루투스 스피커나 이어폰 같은 기기를 연결하거나 끊어 달라고 하면 bluetooth_connect, bluetooth_disconnect 도구를 써. 이름이 정확하지 않아도 목록에서 가장 비슷한 기기를 골라. 결과 메시지를 짧게 그대로 알려 줘.');
   const kid = [
     '지금은 어린아이와 이야기하고 있어.',
@@ -714,7 +765,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools()) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -765,7 +816,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        (bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
+        (bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });
@@ -887,7 +938,8 @@ async function startTalk(mode) {
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
   brightness(1);
-  if (APP) { await appStopWake(); await startAudio(); }
+  talk.musicAfter = null; talk.musicWas = false;
+  if (APP) { try { if (APP.mediaPauseIfPlaying) talk.musicWas = APP.mediaPauseIfPlaying(); } catch (e) {} await appStopWake(); await startAudio(); }
   setMic(true); stopClap(); wake.stop();
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
@@ -952,6 +1004,7 @@ function endTalk(withChime) {
   audio.sink = null; live.close(true);
   if (withChime) chime(false);
   goIdle();
+  music.afterTalk();
 }
 
 /* ------------------------------------------------------------------ 오브 애니메이션 */
