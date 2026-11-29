@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 // 정확한 한국어 모델 (sherpa-onnx streaming zipformer korean 2024-06-16, int8). 이 앱 주소에서 받음 (큰 파일은 나눠 올림)
@@ -367,6 +367,7 @@ const wake = {
   onWorker(m) {
     if (m.type === 'text' && this.rec && this.rec.ko) this.rec.handle(m.text, m.final);
     else if (m.type === 'error') console.warn('kws', m.msg);
+    else if (m.type === 'stats') this.stats = m;
     else if (m.type === 'slow' && current === 'idle') corner('warn', '태블릿이 바빠서 소리를 일부 놓치고 있어요');
   },
 
@@ -1003,6 +1004,19 @@ function refreshVocabNote() {
   el.textContent = (bad.length ? '사전에 없는 호출어가 있어서 집중 인식은 자동으로 꺼지고 일반 인식으로 찾아요: ' : '모델이 알아들을 수 있는 호출어예요: ') + segs;
 }
 
+// 진단 정보: 호출어가 안 될 때 원인을 찾기 위해 설정 화면에 표시하고 복사할 수 있게 함
+function diagText() {
+  const st = wake.stats, sec = (n) => (n / 16000).toFixed(0) + '초';
+  const lines = [
+    '버전 ' + APP_VERSION + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
+    '마이크 ' + (audio.ctx ? audio.ctx.sampleRate + 'Hz, ' + (audio.ctx.state) : '꺼짐') + ' · 소리 크기 ' + audio.inLevel.toFixed(3) + ' · 보내는 곳 ' + (audio.sink || '없음') + ' · 인식기 ' + (wake.rec ? '켜짐' : '꺼짐'),
+  ];
+  if (st) lines.push('받은 소리 ' + sec(st.recv) + ' · 인식한 소리 ' + sec(st.fed) + ' · 놓친 소리 ' + sec(st.drop) + ' · 처리 속도 ' + (st.fed ? (st.ms / 1000 / (st.fed / 16000)).toFixed(2) + '배' : '-') + ' · 최대 크기 ' + st.peak.toFixed(3) + ' · 소음 ' + st.floor.toFixed(4) + (st.active ? ' · 말 듣는 중' : '') + ' · 받아 적은 횟수 ' + st.texts + (st.last ? ' · 마지막: ' + st.last : ''));
+  else if (wake.kind === 'ko') lines.push('인식기에서 아직 소식이 없어요');
+  return lines.join('\n');
+}
+setInterval(() => { const el = $('diag'); if (el && current === 'settings') el.textContent = diagText(); }, 1000);
+
 let testing = false, testMeter = null;
 async function toggleTest() {
   if (testing) { stopTest(); return; }
@@ -1046,6 +1060,7 @@ $('keyShow').onclick = () => { const i = $('s_apiKey'); i.type = i.type === 'pas
 for (const id of ['s_wakeKid', 's_wakeKidAlt', 's_wakeAdult', 's_wakeAdultAlt']) $(id).addEventListener('input', refreshVocabNote);
 $('s_grammar').onchange = $('s_wakeSens').onchange = () => { if (testing) { S = readSettings(); wake.start(); } };
 $('testBtn').onclick = toggleTest;
+$('diagCopy').onclick = async () => { const t = diagText(); try { await navigator.clipboard.writeText(t); toast('복사했어요. 대화창에 붙여 넣어 보내 주세요.'); } catch (e) { toast('복사하지 못했어요. 화면의 글자를 그대로 알려 주세요.'); } };
 $('homeTokenShow').onclick = () => { const i = $('s_homeToken'); i.type = i.type === 'password' ? 'text' : 'password'; $('homeTokenShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
 $('homeTest').onclick = async () => {
   const note = $('homeNote'); note.className = 'note'; note.textContent = '확인 중…';

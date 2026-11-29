@@ -5,6 +5,8 @@
 importScripts('pathshim.js', 'sherpa-onnx-wasm-nodejs.js', 'sherpa-onnx-asr.js');
 
 let M = null, rec = null, stream = null, busy = false, lastSlow = 0;
+// 진단용 통계 (설정 화면에 표시)
+const st = { recv: 0, fed: 0, ms: 0, drop: 0, peak: 0, texts: 0, last: '' }; let lastStats = 0;
 const queue = [];
 
 // 소리 크기 문: 조용할 때는 인식을 쉬어서 태블릿 부담을 줄임
@@ -46,11 +48,13 @@ async function init(msg) {
 }
 
 function feed(pcm) {
+  const t0 = performance.now();
   stream.acceptWaveform(16000, pcm);
   while (rec.isReady(stream)) rec.decode(stream);
+  st.fed += pcm.length; st.ms += performance.now() - t0;
   const text = (rec.getResult(stream).text || '').trim();
   const end = rec.isEndpoint(stream);
-  if (text && (text !== lastText || end)) post({ type: 'text', text, final: end });
+  if (text && (text !== lastText || end)) { post({ type: 'text', text, final: end }); st.texts++; st.last = text; }
   lastText = text;
   if (end) { rec.reset(stream); lastText = ''; }
 }
@@ -67,7 +71,8 @@ function onAudio(pcm) {
   const rms = Math.sqrt(s / pcm.length);
   // 배경 소음 수준을 천천히 따라감
   floor = rms < floor ? floor * 0.9 + rms * 0.1 : floor * 0.998 + rms * 0.002;
-  const loud = rms > Math.max(0.008, floor * 2.5);
+  if (rms > st.peak) st.peak = rms;
+  const loud = rms > Math.max(0.004, floor * 2.2);
   if (!active) {
     pre.push(pcm); preLen += pcm.length;
     while (preLen - pre[0].length >= PRE) preLen -= pre.shift().length;
@@ -94,7 +99,11 @@ function pump() {
 onmessage = (e) => {
   const m = e.data;
   if (m.cmd === 'init') init(m);
-  else if (m.cmd === 'audio') { if (m.t && Date.now() - m.t > 3000) { const n = Date.now(); if (n - lastSlow > 10000) { lastSlow = n; post({ type: 'slow' }); } return; } /* 처리가 밀려 오래된 소리는 버림 */ queue.push(m.pcm); pump(); }
+  else if (m.cmd === 'audio') {
+    st.recv += m.pcm.length;
+    const now = Date.now();
+    if (now - lastStats > 1000) { lastStats = now; post({ type: 'stats', recv: st.recv, fed: st.fed, ms: st.ms, drop: st.drop, peak: st.peak, floor, active, texts: st.texts, last: st.last }); st.peak = 0; }
+    if (m.t && now - m.t > 3000) { st.drop += m.pcm.length; if (now - lastSlow > 10000) { lastSlow = now; post({ type: 'slow' }); } return; } /* 처리가 밀려 오래된 소리는 버림 */ queue.push(m.pcm); pump(); }
   else if (m.cmd === 'ping') post({ type: 'done' });
   else if (m.cmd === 'reset') { queue.length = 0; pre = []; preLen = 0; active = false; quiet = 0; if (rec && stream) { rec.reset(stream); lastText = ''; } }
 };
