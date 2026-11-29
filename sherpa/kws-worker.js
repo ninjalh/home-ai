@@ -51,8 +51,13 @@ async function init(msg) {
   }
 }
 
+// 태블릿 마이크 소리가 작으면 모델이 아무것도 받아 적지 않으므로, 말소리 크기를 보통 수준(약 0.08)으로 키움
+let speech = 0.02;
+function gainOf() { return Math.max(1, Math.min(40, 0.08 / speech)); }
 function feed(pcm) {
   const t0 = performance.now();
+  const g = gainOf();
+  if (g > 1.05) { const o = new Float32Array(pcm.length); for (let i = 0; i < pcm.length; i++) { const v = pcm[i] * g; o[i] = v > 1 ? 1 : v < -1 ? -1 : v; } pcm = o; }
   stream.acceptWaveform(16000, pcm);
   while (rec.isReady(stream)) rec.decode(stream);
   st.fed += pcm.length; st.ms += performance.now() - t0;
@@ -74,7 +79,9 @@ function level(pcm) {
   if (rms > st.peak) st.peak = rms;
   // 배경 소음 수준을 천천히 따라감
   floor = rms < floor ? floor * 0.9 + rms * 0.1 : floor * 0.998 + rms * 0.002;
-  return rms > Math.max(0.004, floor * 2.2);
+  const loud = rms > Math.max(0.002, floor * 2.2);
+  if (loud) speech = speech * 0.9 + rms * 0.1; // 최근 말소리 크기
+  return loud;
 }
 
 function onAudio(pcm, age) {
@@ -117,7 +124,7 @@ onmessage = (e) => {
   else if (m.cmd === 'audio') {
     st.recv += m.pcm.length;
     const now = Date.now();
-    if (now - lastStats > 1000) { lastStats = now; post({ type: 'stats', recv: st.recv, fed: st.fed, ms: st.ms, drop: st.drop, peak: st.peak, floor, active: state !== 'idle', texts: st.texts, last: st.last }); st.peak = 0; }
+    if (now - lastStats > 1000) { lastStats = now; post({ type: 'stats', gain: gainOf(), recv: st.recv, fed: st.fed, ms: st.ms, drop: st.drop, peak: st.peak, floor, active: state !== 'idle', texts: st.texts, last: st.last }); st.peak = 0; }
     queue.push(m); pump();
   }
   else if (m.cmd === 'ping') post({ type: 'done' });
