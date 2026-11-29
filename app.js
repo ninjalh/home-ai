@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
 const MODEL_CACHE = 'voice-ai-model';
 const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -67,7 +67,7 @@ function tickClock() {
 }
 setInterval(tickClock, 10000); tickClock();
 function idleHint() {
-  $('idleHint').innerHTML = '“<b></b>” 하고 불러 보세요';
+  $('idleHint').innerHTML = '“<b></b>” 하고 부르거나 얼굴을 눌러 보세요';
   $('idleHint').querySelector('b').textContent = S.wakeKid;
 }
 
@@ -817,6 +817,8 @@ document.addEventListener('visibilitychange', async () => {
   } else if (talk.active) endTalk(false);
 });
 $('idle').addEventListener('click', () => { goFullscreen(); keepAwake(); });
+// 호출어 대신 홀로그램을 눌러도 대화 시작 (아이 모드)
+$('holoIdle').addEventListener('click', (e) => { e.stopPropagation(); goFullscreen(); keepAwake(); if (current === 'idle' && wake.model) { wake.stop(); startTalk('kid'); } });
 
 /* ------------------------------------------------------------------ 시작 */
 async function boot() {
