@@ -272,6 +272,14 @@
       <div id="alarmNote" class="note"></div>
     </div>
 
+    <h3>원격 알람 (밖에서 부모가 보내기)</h3>
+    <div class="card">
+      <div class="note">켜면 이 태블릿만 풀 수 있는 열쇠가 만들어져요. 아래 <b>공개 열쇠</b>를 복사해서 Claude 채팅에 한 번 붙여 넣으면, 회사에서 채팅으로 "은호 3시에 학원 알람 맞춰 줘"라고 할 때 1~2분 안에 태블릿에 들어와요. 보낸 내용은 잠겨서 오가므로 다른 사람은 못 읽어요.</div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="remoteOn">원격 알람 켜기</button><button class="btn" id="remoteCopy">공개 열쇠 복사</button></div>
+      <pre id="remotePub" class="note" style="user-select:all;white-space:pre-wrap;font-size:15px;margin:8px 0"></pre>
+      <div id="remoteNote" class="note"></div>
+    </div>
+
     <h3>기억한 메모</h3>
     <div class="card">
       <div class="note">대화 중에 "기억해 둬"라고 한 내용이에요. 이 태블릿에만 저장되고, 물어볼 때만 Gemini 에 보내져요.</div>
@@ -336,6 +344,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.16.0" defer></script>
+<script src="app.js?v=1.17.0" defer></script>
 </body>
 </html>

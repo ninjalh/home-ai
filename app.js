@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -867,6 +867,7 @@ const timers = {
     return d.length ? [...new Set(d)].sort() : null;
   },
   repText(a) {
+    if (a.date) return a.date.slice(5).replace('-', '/') + ' 한 번';
     if (!a.days) return '한 번';
     const k = a.days.join('');
     return k === '0123456' ? '매일' : k === '12345' ? '평일' : k === '06' ? '주말' : a.days.map((i) => DAYS[i]).join('') + '요일';
@@ -895,11 +896,11 @@ const timers = {
     ]);
   },
   has: (n) => ['set_timer', 'add_timer_time', 'cancel_timer', 'set_alarm', 'list_alarms', 'delete_alarm'].includes(n),
-  addAlarm(time, label, repeat, who, before) {
+  addAlarm(time, label, repeat, who, before, date) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(String(time || '').trim());
     if (!m || +m[1] > 23 || +m[2] > 59) return null;
     const l = this.alarms(), id = l.reduce((x, a) => Math.max(x, a.id), 0) + 1;
-    const a = { id, time: m[1].padStart(2, '0') + ':' + m[2], label: String(label || '').trim(), days: this.days(repeat), on: true, last: '', who: String(who || '').trim(), before: Math.max(0, Math.min(60, Math.round(+before || 0))), lastPre: '' };
+    const a = { id, time: m[1].padStart(2, '0') + ':' + m[2], label: String(label || '').trim(), days: this.days(repeat), on: true, last: '', who: String(who || '').trim(), before: Math.max(0, Math.min(60, Math.round(+before || 0))), lastPre: '', date: /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : '' };
     l.push(a); this.saveAlarms(l); return a;
   },
   call(name, args) {
@@ -973,6 +974,7 @@ const timers = {
     for (const a of l) {
       if (!a.on) continue;
       if (a.days && !a.days.includes(now.getDay())) continue;
+      if (a.date && a.date !== ymd(now)) { if (a.date < ymd(now)) { a.on = false; changed = true; } continue; }
       const what = a.label || '알람', iya = ((what.charCodeAt(what.length - 1) - 0xAC00) % 28 > 0 ? '이야' : '야'), who = a.who, call = who ? who + ((who.charCodeAt(who.length - 1) - 0xAC00) % 28 > 0 ? '아' : '야') : '';
       // 미리 알림: 아이 이름을 먼저 부르고, 대답하면 몇 분 뒤에 무엇을 해야 하는지 알려 줌
       if (a.before && who && this.minus(a.time, a.before) === hm && a.lastPre !== key) {
@@ -992,6 +994,73 @@ const timers = {
   },
 };
 setInterval(() => timers.tick(), 1000);
+
+const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+/* ------------------------------------------------------------------ 원격 알람 (부모가 밖에서 보낸 알람·전할 말)
+ * 태블릿이 열쇠 한 쌍을 만들고, 공개 열쇠만 밖에 알려 줌. 보내는 쪽은 공개 열쇠로 잠가서 저장소 remote/inbox.json 에 올리고,
+ * 태블릿만 가진 비밀 열쇠로 풂. 그래서 저장소가 공개여도 아이 이름·시간은 아무도 못 읽음. 비밀 열쇠는 이 태블릿 밖으로 안 나감. */
+const remote = {
+  KEY: 'voiceai.remote', INBOX: 'https://api.github.com/repos/ninjalh/home-ai/contents/remote/inbox.json?ref=main',
+  st() { try { return JSON.parse(localStorage.getItem(this.KEY) || '{}'); } catch (e) { return {}; } },
+  put(o) { try { localStorage.setItem(this.KEY, JSON.stringify(Object.assign(this.st(), o))); } catch (e) {} },
+  b64u: (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  unb64u(t) { t = t.replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); },
+  async makeKey() {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const priv = await crypto.subtle.exportKey('jwk', kp.privateKey);
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+    const comp = new Uint8Array(33); comp[0] = 2 + (raw[64] & 1); comp.set(raw.slice(1, 33), 1); // 짧게: 압축 공개 열쇠
+    this.put({ priv, pub: this.b64u(comp), seen: [], etag: '', last: 0, got: 0 });
+    return this.st().pub;
+  },
+  async open(m) {
+    const st = this.st();
+    const priv = await crypto.subtle.importKey('jwk', st.priv, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const epk = await crypto.subtle.importKey('raw', this.unb64u(m.epk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: epk }, priv, 256);
+    const hk = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode('home-ai-remote-v1') }, hk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: this.unb64u(m.iv) }, key, this.unb64u(m.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  },
+  async poll() {
+    const st = this.st(); if (!st.priv) return;
+    let r;
+    try {
+      r = await fetch(this.INBOX, { headers: Object.assign({ Accept: 'application/vnd.github.raw+json' }, st.etag ? { 'If-None-Match': st.etag } : {}), cache: 'no-store' });
+    } catch (e) { this.put({ err: '인터넷 연결 확인' }); return; }
+    this.put({ last: Date.now(), err: r.status === 304 || r.ok || r.status === 404 ? '' : ('확인 실패 ' + r.status) });
+    if (r.status !== 200) return;
+    const j = await r.json().catch(() => null); if (!j || !Array.isArray(j.msgs)) return;
+    const seen = new Set(st.seen || []); let got = 0;
+    for (const m of j.msgs) {
+      if (!m.id || seen.has(m.id) || m.to !== st.pub) continue;
+      seen.add(m.id);
+      try { this.apply(await this.open(m)); got++; } catch (e) {}
+    }
+    this.put({ etag: r.headers.get('ETag') || '', seen: [...seen].slice(-200), got: (this.st().got || 0) + got });
+    if (got) renderAlarms();
+  },
+  apply(c) {
+    if (c.type === 'alarm') {
+      const a = timers.addAlarm(c.time, c.label, c.repeat || 'once', c.who, c.before == null ? (c.who ? 10 : 0) : c.before, c.date || (c.repeat && c.repeat !== 'once' ? '' : this.nextDate(c.time)));
+      if (a) toast('부모님이 알람을 보냈어요: ' + timers.describe(a), 6000);
+    } else if (c.type === 'cancel') {
+      const l = timers.alarms(), keep = l.filter((a) => !(c.all || (c.who && a.who === c.who) || (c.label && (a.label || '').includes(c.label)) || (c.time && a.time === c.time)));
+      timers.saveAlarms(keep);
+    } else if (c.type === 'say' && c.text) {
+      timers.ring('[알림] 밖에 있는 부모님이 집에 있는 ' + (c.who || '아이') + '에게 전해 달라는 말이야: "' + String(c.text).slice(0, 300) + '". 다정하게 그대로 전해 줘.');
+    }
+  },
+  // 한 번만 울리는 원격 알람: 그 시각이 오늘 이미 지났으면 내일
+  nextDate(hm) {
+    const d = new Date(), [h, m] = String(hm || '0:0').split(':').map(Number);
+    if (d.getHours() * 60 + d.getMinutes() > h * 60 + m) d.setDate(d.getDate() + 1);
+    return ymd(d);
+  },
+};
+setInterval(() => remote.poll(), 60000); setTimeout(() => remote.poll(), 5000);
 
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
@@ -1539,7 +1608,7 @@ function fillSettings() {
   $('s_modelCustom').style.display = $('s_modelSel').value === 'custom' ? '' : 'none';
   renderPhones(S.phones || []);
   renderMemos();
-  renderAlarms();
+  renderAlarms(); renderRemote();
   $('aboutNote').textContent = `버전 ${APP_VERSION} · 호출어 전에는 마이크 소리가 태블릿 밖으로 나가지 않습니다. 호출어가 인식된 뒤의 소리만 Gemini로 전송됩니다.`;
 }
 function readSettings() {
@@ -1849,3 +1918,19 @@ if ($('alarmAdd')) $('alarmAdd').onclick = () => {
   $('alarmLabel').value = ''; $('alarmWho').value = ''; renderAlarms();
 };
 timers.render();
+
+/* 설정: 원격 알람 연결 */
+function renderRemote() {
+  const st = remote.st(), el = $('remoteNote'); if (!el) return;
+  $('remotePub').textContent = st.pub || '';
+  $('remoteOn').textContent = st.pub ? '열쇠 새로 만들기' : '원격 알람 켜기';
+  el.textContent = !st.pub ? '꺼져 있어요.' : '켜짐 · 마지막 확인 ' + (st.last ? new Date(st.last).toLocaleTimeString('ko-KR') : '-') + ' · 받은 것 ' + (st.got || 0) + '개' + (st.err ? ' · ' + st.err : '');
+}
+if ($('remoteOn')) $('remoteOn').onclick = async () => {
+  if (remote.st().pub && !confirm('새 열쇠를 만들면 예전 열쇠로 보낸 알람은 못 받아요. 새로 만들까요?')) return;
+  await remote.makeKey(); renderRemote(); remote.poll();
+};
+if ($('remoteCopy')) $('remoteCopy').onclick = async () => {
+  const t = '우리집 AI 원격 알람 공개 열쇠: ' + (remote.st().pub || '');
+  try { await navigator.clipboard.writeText(t); toast('복사했어요. 채팅에 붙여 넣어 주세요'); } catch (e) { toast('복사하지 못했어요. 글자를 길게 눌러 복사해 주세요'); }
+};
