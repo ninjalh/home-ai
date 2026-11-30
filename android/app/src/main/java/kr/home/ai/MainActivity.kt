@@ -189,6 +189,10 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
+        @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }
+        @JavascriptInterface fun lockStop() { main.post { try { stopLockTask() } catch (e: Exception) {} } }
+        @JavascriptInterface fun lockState(): Int = try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (e: Exception) { -1 }
         /** 아이 폰 찾기: 결과는 window.onAppBt(id, json) 으로 (비동기 결과 공통 통로) */
         @JavascriptInterface fun phoneRing(id: Int, name: String, stop: Boolean) { thread { val r = try { phone.ring(name, stop) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
         /** 음악(지니뮤직) 조절: 결과는 JSON 문자열 */

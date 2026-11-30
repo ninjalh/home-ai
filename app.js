@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.17.1';
+const APP_VERSION = '1.18.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1600,6 +1600,7 @@ function fillSettings() {
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   for (const f of FIELDS) $('s_' + f).value = S[f] == null ? '' : S[f];
   $('s_grammar').checked = !!S.grammar;
+  if ($('s_kidLock')) { $('s_kidLock').checked = !!S.kidLock; lockNote(); }
   if ($('s_voiceMatch')) $('s_voiceMatch').checked = S.voiceMatch !== false;
   $('s_lite').checked = !!S.lite;
   const known = LIVE_MODELS.some(([v]) => v === S.model);
@@ -1616,6 +1617,7 @@ function readSettings() {
   for (const f of FIELDS) n[f] = $('s_' + f).value.trim();
   n.silence = Math.max(5, Math.min(120, parseInt(n.silence, 10) || 12));
   n.grammar = $('s_grammar').checked;
+  if ($('s_kidLock')) n.kidLock = $('s_kidLock').checked;
   if ($('s_voiceMatch')) n.voiceMatch = $('s_voiceMatch').checked;
   n.lite = $('s_lite').checked;
   n.model = $('s_modelSel').value;
@@ -1723,7 +1725,7 @@ async function closeSettings() {
       else toast('"' + place + '" 위치를 찾지 못했어요. 시·구 이름을 조금 다르게 써 보세요', 7000);
     });
   }
-  store.set(S); applyLite();
+  store.set(S); applyLite(); applyLock();
   if (!APP && S.trigger === 'voice' && audio.ctx && !wake.model) { try { await wake.load(); } catch (e) { toast(e.message); } }
   if (audio.ctx) { wake.onDetect = (who) => startTalk(who); goIdle(); }
   else { show('start'); boot(); }
@@ -1934,3 +1936,19 @@ if ($('remoteCopy')) $('remoteCopy').onclick = async () => {
   const t = '우리집 AI 원격 알람 공개 열쇠: ' + (remote.st().pub || '');
   try { await navigator.clipboard.writeText(t); toast('복사했어요. 채팅에 붙여 넣어 주세요'); } catch (e) { toast('복사하지 못했어요. 글자를 길게 눌러 복사해 주세요'); }
 };
+
+/* 아이 잠금 (앱 전용): 딱지 화면을 고정해서 홈 버튼·다른 앱으로 못 나가게. 설정(부모 PIN) 안에서만 풀 수 있음 */
+function lockOn() { try { return APP && APP.lockState && APP.lockState() > 0; } catch (e) { return false; } }
+function applyLock() {
+  if (!APP || !APP.lockStart) return;
+  if (S.kidLock && !lockOn()) APP.lockStart();
+  if (!S.kidLock && lockOn()) APP.lockStop();
+}
+function lockNote() {
+  const el = $('kidLockNote'); if (!el) return;
+  el.textContent = !APP || !APP.lockStart ? '태블릿 앱을 최신으로 업데이트하면 쓸 수 있어요.'
+    : (lockOn() ? '지금 잠겨 있어요.' : '지금 풀려 있어요.') + (S.pin ? '' : ' 부모 PIN 이 없으면 아이도 설정을 열어 잠금을 풀 수 있어요. 아래에서 PIN 을 꼭 정해 주세요.');
+}
+if ($('lockNow')) $('lockNow').onclick = () => { if (APP && APP.lockStop) { APP.lockStop(); $('s_kidLock').checked = false; S.kidLock = false; store.set(S); setTimeout(lockNote, 500); toast('잠금을 풀었어요. 다시 잠그려면 체크하고 저장하세요'); } };
+// 앱을 다시 켰을 때도 잠금 유지
+setTimeout(applyLock, 3000);
