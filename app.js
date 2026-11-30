@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -57,9 +57,9 @@ let current = 'start';
 let dimTimer = null;
 function show(name) {
   clearTimeout(dimTimer); document.body.classList.remove('idledim');
-  if (name === 'idle') dimTimer = setTimeout(() => { if (current === 'idle') { if (APP) brightness(0.08); else document.body.classList.add('idledim'); } }, 20000);
+  if (name === 'idle') dimTimer = setTimeout(() => { if (current === 'idle' && !timers.timer()) { if (APP) brightness(0.08); else document.body.classList.add('idledim'); } }, 20000);
   for (const el of document.querySelectorAll('.screen')) el.classList.toggle('on', el.id === name);
-  current = name;
+  current = name; document.body.dataset.screen = name;
   $('gear').style.display = (name === 'idle') ? '' : 'none';
   $('corner').style.display = (name === 'idle') ? '' : 'none'; // 대화 중에는 얼굴만
   $('miniClock').style.display = (name === 'idle') ? '' : 'none';
@@ -848,6 +848,136 @@ const weather = {
   },
 };
 
+/* ------------------------------------------------------------------ 타이머와 알람 (태블릿 안에서만) */
+const DAYS = '일월화수목금토';
+const timers = {
+  TK: 'voiceai.timer', AK: 'voiceai.alarms',
+  timer() { try { const t = JSON.parse(localStorage.getItem(this.TK) || 'null'); return t && t.end ? t : null; } catch (e) { return null; } },
+  setTimer(t) { try { if (t) localStorage.setItem(this.TK, JSON.stringify(t)); else localStorage.removeItem(this.TK); } catch (e) {} this.render(); },
+  alarms() { try { return JSON.parse(localStorage.getItem(this.AK) || '[]'); } catch (e) { return []; } },
+  saveAlarms(l) { try { localStorage.setItem(this.AK, JSON.stringify(l)); } catch (e) {} },
+  // 반복: once / everyday / weekdays / weekend / "월수금" 처럼 요일 글자
+  days(rep) {
+    rep = String(rep || 'once');
+    if (rep === 'once') return null;
+    if (rep === 'everyday' || /매일/.test(rep)) return [0, 1, 2, 3, 4, 5, 6];
+    if (rep === 'weekdays' || /평일|주중/.test(rep)) return [1, 2, 3, 4, 5];
+    if (rep === 'weekend' || /주말/.test(rep)) return [0, 6];
+    const d = [...rep].map((c) => DAYS.indexOf(c)).filter((i) => i >= 0);
+    return d.length ? [...new Set(d)].sort() : null;
+  },
+  repText(a) {
+    if (!a.days) return '한 번';
+    const k = a.days.join('');
+    return k === '0123456' ? '매일' : k === '12345' ? '평일' : k === '06' ? '주말' : a.days.map((i) => DAYS[i]).join('') + '요일';
+  },
+  describe(a) { return a.time + ' ' + (a.label || '알람') + ' (' + this.repText(a) + ')'; },
+  tools(mode) {
+    const t = [
+      { name: 'set_timer', description: '타이머를 맞춘다. 화면에 남은 시간이 크게 보이고, 끝나면 소리와 함께 알려 준다.',
+        parameters: { type: 'OBJECT', properties: { minutes: { type: 'NUMBER', description: '분' }, seconds: { type: 'NUMBER', description: '초 (선택)' }, label: { type: 'STRING', description: '무엇을 위한 타이머인지 짧게 (선택)' } } } },
+      { name: 'add_timer_time', description: '돌아가는(또는 방금 끝난) 타이머에 시간을 더한다.',
+        parameters: { type: 'OBJECT', properties: { minutes: { type: 'NUMBER' } }, required: ['minutes'] } },
+      { name: 'cancel_timer', description: '타이머를 끈다.' },
+    ];
+    if (mode !== 'adult') return t;
+    return t.concat([
+      { name: 'set_alarm', description: '정해진 시각에 울리는 알람을 만든다. 부모가 시킬 때만.',
+        parameters: { type: 'OBJECT', properties: {
+          time: { type: 'STRING', description: '24시간제 HH:MM (예: 15:30)' },
+          label: { type: 'STRING', description: '알람 이름 (예: 학원 갈 시간)' },
+          repeat: { type: 'STRING', description: 'once(한 번), everyday, weekdays, weekend, 또는 요일 글자 (예: 월수금)' } }, required: ['time'] } },
+      { name: 'list_alarms', description: '맞춰 둔 알람 목록을 본다.' },
+      { name: 'delete_alarm', description: '알람을 지운다. list_alarms 의 id 를 넣는다.', parameters: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } }, required: ['id'] } },
+    ]);
+  },
+  has: (n) => ['set_timer', 'add_timer_time', 'cancel_timer', 'set_alarm', 'list_alarms', 'delete_alarm'].includes(n),
+  addAlarm(time, label, repeat) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(time || '').trim());
+    if (!m || +m[1] > 23 || +m[2] > 59) return null;
+    const l = this.alarms(), id = l.reduce((x, a) => Math.max(x, a.id), 0) + 1;
+    const a = { id, time: m[1].padStart(2, '0') + ':' + m[2], label: String(label || '').trim(), days: this.days(repeat), on: true, last: '' };
+    l.push(a); this.saveAlarms(l); return a;
+  },
+  call(name, args) {
+    const ok = (o) => Promise.resolve(Object.assign({ ok: true }, o));
+    if (name === 'set_timer') {
+      const sec = Math.round((+args.minutes || 0) * 60 + (+args.seconds || 0));
+      if (sec < 5 || sec > 6 * 3600) return Promise.resolve({ ok: false, message: '5초에서 6시간 사이로 맞출 수 있어요' });
+      this.setTimer({ end: Date.now() + sec * 1000, total: sec, label: String(args.label || '').trim() });
+      return ok({ message: '타이머를 맞췄어요', seconds: sec });
+    }
+    if (name === 'add_timer_time') {
+      const add = Math.round((+args.minutes || 0) * 60); if (add <= 0) return Promise.resolve({ ok: false });
+      const t = this.timer() || this.lastDone;
+      const base = t && t.end > Date.now() ? t.end : Date.now();
+      this.setTimer({ end: base + add * 1000, total: (t ? t.total : 0) + add, label: t ? t.label : '' }); this.lastDone = null;
+      return ok({ message: args.minutes + '분 더 맞췄어요' });
+    }
+    if (name === 'cancel_timer') { this.setTimer(null); this.lastDone = null; return ok({ message: '타이머를 껐어요' }); }
+    if (name === 'set_alarm') {
+      if (talk.mode !== 'adult') return Promise.resolve({ ok: false, message: '알람은 부모 모드에서만 맞출 수 있어요' });
+      const a = this.addAlarm(args.time, args.label, args.repeat);
+      return a ? ok({ message: '알람을 맞췄어요: ' + this.describe(a), id: a.id }) : Promise.resolve({ ok: false, message: '시각을 HH:MM 으로 알려 줘' });
+    }
+    if (name === 'list_alarms') return ok({ alarms: this.alarms().map((a) => ({ id: a.id, text: this.describe(a), on: a.on })) });
+    if (name === 'delete_alarm') {
+      if (talk.mode !== 'adult') return Promise.resolve({ ok: false, message: '알람은 부모 모드에서만 바꿀 수 있어요' });
+      const l = this.alarms(), n = l.filter((a) => a.id !== +args.id);
+      if (n.length === l.length) return Promise.resolve({ ok: false, message: '그 알람이 없어요' });
+      this.saveAlarms(n); renderAlarms(); return ok({ message: '지웠어요' });
+    }
+    return Promise.resolve({ ok: false });
+  },
+  // 화면: 타이머가 돌면 얼굴을 왼쪽으로 작게, 오른쪽에 남은 시간
+  render() {
+    const t = this.timer(), box = $('timerBox'); if (!box) return;
+    document.body.classList.toggle('timerOn', !!t);
+    if (!t) return;
+    const left = Math.max(0, Math.ceil((t.end - Date.now()) / 1000));
+    const h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), sec = left % 60;
+    $('timerTime').textContent = (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+    $('timerLabel').textContent = t.label || '타이머';
+    $('timerBar').style.width = (t.total ? Math.min(100, left / t.total * 100) : 0) + '%';
+  },
+  beeps(times = 4) {
+    const c = audio.outCtx; if (!c) return;
+    const t0 = c.currentTime;
+    for (let i = 0; i < times; i++) for (let k = 0; k < 3; k++) {
+      const st = t0 + i * 1.0 + k * 0.16, o = c.createOscillator(), g = c.createGain();
+      o.type = 'square'; o.frequency.value = 1320;
+      g.gain.setValueAtTime(0, st); g.gain.linearRampToValueAtTime(0.25, st + 0.01); g.gain.setValueAtTime(0.25, st + 0.09); g.gain.linearRampToValueAtTime(0, st + 0.11);
+      o.connect(g).connect(c.destination); o.start(st); o.stop(st + 0.12);
+    }
+  },
+  ring(text) {
+    this.beeps(4);
+    brightness(1);
+    setTimeout(() => {
+      if (talk.active && live.ready) live.say(text);
+      else if (!talk.active) startTalk('kid', text);
+    }, 3800);
+  },
+  tick() {
+    const t = this.timer();
+    if (t && Date.now() >= t.end) {
+      this.lastDone = t; this.setTimer(null);
+      this.ring('[알림] ' + (t.label ? '"' + t.label + '" ' : '') + '타이머가 끝났어. 끝났다고 알려 주고, 타이머를 끝낼지 몇 분 더 할지 물어봐.');
+    } else if (t) this.render();
+    const now = new Date(), hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const key = now.toDateString() + ' ' + hm;
+    const l = this.alarms(); let changed = false;
+    for (const a of l) {
+      if (!a.on || a.time !== hm || a.last === key) continue;
+      if (a.days && !a.days.includes(now.getDay())) continue;
+      a.last = key; changed = true; if (!a.days) a.on = false;
+      this.ring('[알림] 지금 ' + hm + ', "' + (a.label || '알람') + '" 알람 시간이야. 집에 있는 아이들에게 반갑고 분명하게 알려 줘.');
+    }
+    if (changed) { this.saveAlarms(l); renderAlarms(); }
+  },
+};
+setInterval(() => timers.tick(), 1000);
+
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
   const name = S.aiName || '별이', tone = S.tone || '다정한 존댓말';
@@ -858,6 +988,10 @@ function systemPrompt(mode) {
     '사용자가 "고마워 끝", "잘 가", "그만", "이제 됐어"처럼 대화를 끝내려 하면 짧게 인사한 뒤 end_conversation 도구를 호출해.',
   ];
   common.push('음악, 블루투스, 폰 울리기 같은 기기 조작은 누군가 너에게 분명하게 부탁했을 때만 해. 사람들끼리 나누는 이야기에 나온 말만 듣고 스스로 실행하지 마. 너를 부르지 않고 자기들끼리 이야기하는 것 같으면 대답하지 말고 end_conversation 을 호출해.');
+  common.push(mode === 'adult'
+    ? '타이머는 set_timer, 알람은 set_alarm 으로 맞춰. 알람은 부모가 시킬 때만 만들고 스스로 만들지 마.'
+    : '타이머를 부탁하면 set_timer 로 맞춰. 알람(정해진 시각에 울리기)은 아이 모드에서는 만들 수 없으니 "알람은 엄마 아빠가 맞춰 줄 수 있어"라고 말해. 타이머가 끝났다는 알림을 받으면 끝낼지 몇 분 더 할지 물어보고, 더 하자고 하면 add_timer_time 으로 늘려.');
+  common.push('[알림] 으로 시작하는 글은 태블릿이 보낸 알림이야. 그 내용을 소리 내어 다정하게 알려 줘.');
   common.push('날씨, 기온, 비, 눈, 미세먼지를 물으면 "알 수 없다"고 하지 말고 반드시 get_weather 도구로 실제 날씨를 조회해서 알려 줘. 우리 집 동네는 ' + (S.weatherPlace || '설정한 동네') + '야.');
   common.push('오늘은 ' + memos.today() + '이야. 사용자가 "기억해 둬", "메모해 줘"라고 하면 remember 도구로 저장하고 짧게 "기억했어요"라고 말해. 전에 말해 둔 것을 물으면 recall 로 찾아서 알려 줘. 유통기한처럼 날짜가 있으면 오늘 날짜와 비교해서 며칠 남았는지도 알려 줘. 다 쓴 것이나 지워 달라는 것은 forget 으로 지워.');
   if (phones.on()) common.push('누가 "OO 폰 찾아줘", "내 핸드폰 어디 있어"처럼 휴대폰을 찾으면 find_phone 도구로 그 폰을 울려. 누구 폰인지 모르면 누구 폰인지 한 번만 물어봐. 폰 주인 이름은 도구에만 넣고 대답에서는 되도록 "폰"이라고만 말해.');
@@ -896,7 +1030,7 @@ const liveModel = () => (S.model === 'custom' ? (S.modelCustom || '').replace(/^
 const live = {
   ws: null, ready: false, pending: [], sources: new Set(), nextTime: 0, onEvent: null, sendBuf: [], sendLen: 0,
 
-  open(mode, { onEvent, test = false } = {}) {
+  open(mode, { onEvent, test = false, kickoff = '' } = {}) {
     return new Promise((resolve, reject) => {
       if (!S.apiKey) { reject(new Error('Gemini API 키가 없어요. 설정에서 넣어 주세요.')); return; }
       this.close(true);
@@ -913,7 +1047,7 @@ const live = {
             speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: S.voice || 'Leda' } } },
           },
           systemInstruction: { parts: [{ text: systemPrompt(mode) }] },
-          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools(), memos.tools(), weather.tools()) }],
+          tools: [{ functionDeclarations: [{ name: 'end_conversation', description: '사용자가 대화를 끝내고 싶어할 때 호출한다. 작별 인사를 말한 뒤에 호출할 것.' }].concat(home.tools(), bt.tools(), music.tools(), phones.tools(), memos.tools(), weather.tools(), timers.tools(mode)) }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         };
@@ -927,6 +1061,7 @@ const live = {
           for (const c of this.pending) this._sendChunk(c);
           this.pending = [];
           this.onEvent({ type: 'ready' });
+          if (kickoff) this.say(kickoff);
           return;
         }
         this.handle(msg);
@@ -964,7 +1099,7 @@ const live = {
           continue;
         }
         this.onEvent({ type: 'toolStart' });
-        (weather.has(fc.name) ? weather.call(fc.name, fc.args || {}) : memos.has(fc.name) ? memos.call(fc.name, fc.args || {}) : phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
+        (timers.has(fc.name) ? timers.call(fc.name, fc.args || {}) : weather.has(fc.name) ? weather.call(fc.name, fc.args || {}) : memos.has(fc.name) ? memos.call(fc.name, fc.args || {}) : phones.has(fc.name) ? phones.call(fc.name, fc.args || {}) : bt.has(fc.name) ? bt.call(fc.name, fc.args || {}) : music.has(fc.name) ? music.call(fc.name, fc.args || {}) : home.call(fc.name, fc.args || {})).then((result) => {
           if (this.ws === ws) this._send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: result }] } });
           this.onEvent({ type: 'toolEnd' });
         });
@@ -985,6 +1120,8 @@ const live = {
     else if (this.pending.length < 100) this.pending.push(b64); // 연결되는 동안 (최대 10초) 모아 두기
   },
   _sendChunk(b64) { this._send({ realtimeInput: { audio: { data: b64, mimeType: 'audio/pcm;rate=16000' } } }); },
+  // 알림 같은 상황을 글로 알려서 AI 가 먼저 말하게 함
+  say(text) { this._send({ realtimeInput: { text } }); },
   _send(obj) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj)); },
 
   play(bytes, rate) {
@@ -1087,7 +1224,7 @@ function goIdle() {
   } else corner('ok', '화면을 눌러 부르세요');
 }
 
-async function startTalk(mode) {
+async function startTalk(mode, kickoff) {
   if (talk.active) return;
   talk.active = true; talk.heard = ''; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
   $('capYou').textContent = ''; $('capAi').textContent = '';
@@ -1101,7 +1238,7 @@ async function startTalk(mode) {
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
   try {
-    await live.open(mode, { onEvent: onLive });
+    await live.open(mode, { onEvent: onLive, kickoff });
   } catch (e) {
     toast(e.message, 7000); endTalk(false); return;
   }
@@ -1383,6 +1520,7 @@ function fillSettings() {
   $('s_modelCustom').style.display = $('s_modelSel').value === 'custom' ? '' : 'none';
   renderPhones(S.phones || []);
   renderMemos();
+  renderAlarms();
   $('aboutNote').textContent = `버전 ${APP_VERSION} · 호출어 전에는 마이크 소리가 태블릿 밖으로 나가지 않습니다. 호출어가 인식된 뒤의 소리만 Gemini로 전송됩니다.`;
 }
 function readSettings() {
@@ -1672,3 +1810,23 @@ function renderMemos() {
   }
 }
 if ($('memoClear')) $('memoClear').onclick = () => { if (memos.all().length && confirm('기억한 메모를 모두 지울까요?')) { memos.save([]); renderMemos(); } };
+
+/* 설정: 알람 목록·추가·삭제 */
+function renderAlarms() {
+  const box = $('alarmList'); if (!box) return;
+  const l = timers.alarms(); box.innerHTML = '';
+  $('alarmNote').textContent = l.length ? '' : '맞춘 알람이 없어요. 부모 모드에서 "평일 오후 3시 반에 학원 갈 시간 알람 맞춰 줘"처럼 말하거나 아래에서 추가하세요.';
+  for (const a of l) {
+    const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+    const t = document.createElement('div'); t.style.flex = '1'; t.textContent = timers.describe(a) + (a.on ? '' : ' · 꺼짐');
+    const del = document.createElement('button'); del.className = 'btn'; del.textContent = '삭제';
+    del.onclick = () => { timers.saveAlarms(timers.alarms().filter((x) => x.id !== a.id)); renderAlarms(); };
+    row.append(t, del); box.appendChild(row);
+  }
+}
+if ($('alarmAdd')) $('alarmAdd').onclick = () => {
+  const a = timers.addAlarm($('alarmTime').value, $('alarmLabel').value, $('alarmRepeat').value);
+  if (!a) { $('alarmNote').textContent = '시각을 골라 주세요'; return; }
+  $('alarmLabel').value = ''; renderAlarms();
+};
+timers.render();

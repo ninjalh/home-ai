@@ -118,6 +118,19 @@
 
   .toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.75); padding: 12px 18px; border-radius: 12px; font-size: 16px; max-width: 90vw; display: none; z-index: 9; }
   .toast.on { display: block; }
+  /* 타이머: 얼굴은 왼쪽으로 작게, 시간은 오른쪽에 크게 */
+  #timerBox { display: none; position: fixed; z-index: 5; right: 6vw; top: 50%; transform: translateY(-50%); width: 40vw; text-align: center; pointer-events: none; }
+  body.timerOn #timerBox { display: block; }
+  body:not([data-screen=idle]):not([data-screen=talk]) #timerBox { display: none !important; }
+  #timerTime { font-size: min(17vw, 30vh); line-height: 1; color: var(--fg); font-variant-numeric: tabular-nums; letter-spacing: .02em; text-shadow: 0 0 24px rgba(95,216,255,.45); }
+  #timerLabel { margin-top: 2vh; font-size: min(4vw, 5vh); color: var(--dim); }
+  #timerBox .tbar { margin: 3vh auto 0; width: 80%; height: 8px; border-radius: 4px; background: rgba(95,216,255,.15); overflow: hidden; }
+  #timerBox .tbar i { display: block; height: 100%; background: #5fd8ff; transition: width 1s linear; }
+  body.timerOn #idle .holo, body.timerOn #talk .holo { width: min(42vw, 70vh); transform: translateX(-24vw); transition: transform .5s, width .5s; }
+  @media (max-aspect-ratio: 1/1) {
+    #timerBox { right: 0; left: 0; width: 100%; top: auto; bottom: 10vh; transform: none; }
+    body.timerOn #idle .holo, body.timerOn #talk .holo { width: min(60vw, 40vh); transform: translateY(-14vh); }
+  }
 </style>
 </head>
 <body>
@@ -142,6 +155,9 @@
   <div class="state" id="talkState">듣고 있어요</div>
   <div class="captions"><div class="you" id="capYou"></div><div class="ai" id="capAi"></div></div>
 </section>
+
+<!-- 타이머: 돌아가는 동안 얼굴 오른쪽에 남은 시간 -->
+<div id="timerBox" aria-live="polite"><div id="timerTime">0:00</div><div id="timerLabel">타이머</div><div class="tbar"><i id="timerBar"></i></div></div>
 
 <!-- 설정 화면 -->
 <section id="settings" class="screen">
@@ -245,6 +261,16 @@
       <div class="note">날씨는 Open-Meteo(무료)에서 가져와요. 동네 위치(좌표)만 보내고 다른 정보는 보내지 않아요.</div>
     </div>
 
+    <h3>알람</h3>
+    <div class="card">
+      <div class="note">알람은 부모만 맞출 수 있어요 (부모 모드에서 말로, 또는 여기서). 시간이 되면 소리와 함께 딱지가 알려 줘요.</div>
+      <div id="alarmList"></div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><input id="alarmTime" type="time" style="max-width:150px"><input id="alarmLabel" placeholder="예: 학원 갈 시간" style="flex:1;min-width:140px">
+        <select id="alarmRepeat" style="max-width:140px"><option value="weekdays">평일</option><option value="everyday">매일</option><option value="weekend">주말</option><option value="once">한 번만</option></select>
+        <button class="btn" id="alarmAdd">추가</button></div>
+      <div id="alarmNote" class="note"></div>
+    </div>
+
     <h3>기억한 메모</h3>
     <div class="card">
       <div class="note">대화 중에 "기억해 둬"라고 한 내용이에요. 이 태블릿에만 저장되고, 물어볼 때만 Gemini 에 보내져요.</div>
@@ -309,6 +335,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.14.0" defer></script>
+<script src="app.js?v=1.15.0" defer></script>
 </body>
 </html>
