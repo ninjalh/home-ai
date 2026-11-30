@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -871,7 +871,8 @@ const timers = {
     const k = a.days.join('');
     return k === '0123456' ? '매일' : k === '12345' ? '평일' : k === '06' ? '주말' : a.days.map((i) => DAYS[i]).join('') + '요일';
   },
-  describe(a) { return a.time + ' ' + (a.label || '알람') + ' (' + this.repText(a) + ')'; },
+  describe(a) { return a.time + ' ' + (a.who ? a.who + ' ' : '') + (a.label || '알람') + ' (' + this.repText(a) + (a.before ? ', ' + a.before + '분 전에 미리 부름' : '') + ')'; },
+  minus(hm, min) { const [h, m] = hm.split(':').map(Number); let t = (h * 60 + m - min + 1440) % 1440; return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); },
   tools(mode) {
     const t = [
       { name: 'set_timer', description: '타이머를 맞춘다. 화면에 남은 시간이 크게 보이고, 끝나면 소리와 함께 알려 준다.',
@@ -886,17 +887,19 @@ const timers = {
         parameters: { type: 'OBJECT', properties: {
           time: { type: 'STRING', description: '24시간제 HH:MM (예: 15:30)' },
           label: { type: 'STRING', description: '알람 이름 (예: 학원 갈 시간)' },
-          repeat: { type: 'STRING', description: 'once(한 번), everyday, weekdays, weekend, 또는 요일 글자 (예: 월수금)' } }, required: ['time'] } },
+          repeat: { type: 'STRING', description: 'once(한 번), everyday, weekdays, weekend, 또는 요일 글자 (예: 월수금)' },
+          who: { type: 'STRING', description: '알려 줄 아이 이름 (예: 은호). 없으면 비움' },
+          before_minutes: { type: 'NUMBER', description: '몇 분 전에 아이를 먼저 불러 미리 알려 줄지 (보통 5 또는 10, 아이 이름이 있을 때 정하지 않았으면 10)' } }, required: ['time'] } },
       { name: 'list_alarms', description: '맞춰 둔 알람 목록을 본다.' },
       { name: 'delete_alarm', description: '알람을 지운다. list_alarms 의 id 를 넣는다.', parameters: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } }, required: ['id'] } },
     ]);
   },
   has: (n) => ['set_timer', 'add_timer_time', 'cancel_timer', 'set_alarm', 'list_alarms', 'delete_alarm'].includes(n),
-  addAlarm(time, label, repeat) {
+  addAlarm(time, label, repeat, who, before) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(String(time || '').trim());
     if (!m || +m[1] > 23 || +m[2] > 59) return null;
     const l = this.alarms(), id = l.reduce((x, a) => Math.max(x, a.id), 0) + 1;
-    const a = { id, time: m[1].padStart(2, '0') + ':' + m[2], label: String(label || '').trim(), days: this.days(repeat), on: true, last: '' };
+    const a = { id, time: m[1].padStart(2, '0') + ':' + m[2], label: String(label || '').trim(), days: this.days(repeat), on: true, last: '', who: String(who || '').trim(), before: Math.max(0, Math.min(60, Math.round(+before || 0))), lastPre: '' };
     l.push(a); this.saveAlarms(l); return a;
   },
   call(name, args) {
@@ -917,7 +920,7 @@ const timers = {
     if (name === 'cancel_timer') { this.setTimer(null); this.lastDone = null; return ok({ message: '타이머를 껐어요' }); }
     if (name === 'set_alarm') {
       if (talk.mode !== 'adult') return Promise.resolve({ ok: false, message: '알람은 부모 모드에서만 맞출 수 있어요' });
-      const a = this.addAlarm(args.time, args.label, args.repeat);
+      const a = this.addAlarm(args.time, args.label, args.repeat, args.who, args.who && args.before_minutes == null ? 10 : args.before_minutes);
       return a ? ok({ message: '알람을 맞췄어요: ' + this.describe(a), id: a.id }) : Promise.resolve({ ok: false, message: '시각을 HH:MM 으로 알려 줘' });
     }
     if (name === 'list_alarms') return ok({ alarms: this.alarms().map((a) => ({ id: a.id, text: this.describe(a), on: a.on })) });
@@ -950,12 +953,12 @@ const timers = {
       o.connect(g).connect(c.destination); o.start(st); o.stop(st + 0.12);
     }
   },
-  ring(text) {
+  ring(text, opt) {
     this.beeps(4);
     brightness(1);
     setTimeout(() => {
       if (talk.active && live.ready) live.say(text);
-      else if (!talk.active) startTalk('kid', text);
+      else if (!talk.active) { startTalk('kid', text); talk.nudges = (opt && opt.nudges) || []; }
     }, 3800);
   },
   tick() {
@@ -968,10 +971,22 @@ const timers = {
     const key = now.toDateString() + ' ' + hm;
     const l = this.alarms(); let changed = false;
     for (const a of l) {
-      if (!a.on || a.time !== hm || a.last === key) continue;
+      if (!a.on) continue;
       if (a.days && !a.days.includes(now.getDay())) continue;
+      const what = a.label || '알람', iya = ((what.charCodeAt(what.length - 1) - 0xAC00) % 28 > 0 ? '이야' : '야'), who = a.who, call = who ? who + ((who.charCodeAt(who.length - 1) - 0xAC00) % 28 > 0 ? '아' : '야') : '';
+      // 미리 알림: 아이 이름을 먼저 부르고, 대답하면 몇 분 뒤에 무엇을 해야 하는지 알려 줌
+      if (a.before && who && this.minus(a.time, a.before) === hm && a.lastPre !== key) {
+        a.lastPre = key; changed = true;
+        this.ring('[알림] ' + who + '에게 미리 알려 줄 시간이야. 먼저 "' + call + ', 듣고 있어?"라고만 부르고 대답을 기다려. 대답하면 "' + a.before + '분 뒤(' + a.time + ')에 ' + what + iya + ', 준비하자"처럼 다정하게 알려 줘. 준비물이나 옷 챙기기도 짧게 말해 줘.',
+          { nudges: ['[알림] 대답이 없어. "' + call + '~" 하고 한 번 더 불러 줘.', '[알림] 그래도 대답이 없어. "' + call + ', ' + a.before + '분 뒤에 ' + what + iya + '!"라고 크게 알려 주고 대화를 끝내.'] });
+        continue;
+      }
+      if (a.time !== hm || a.last === key) continue;
       a.last = key; changed = true; if (!a.days) a.on = false;
-      this.ring('[알림] 지금 ' + hm + ', "' + (a.label || '알람') + '" 알람 시간이야. 집에 있는 아이들에게 반갑고 분명하게 알려 줘.');
+      this.ring(who
+        ? '[알림] 지금 ' + hm + ', ' + who + '의 "' + what + '" 시간이야. "' + call + ', 이제 ' + what + iya + '! 출발하자"처럼 분명하게 알려 줘.'
+        : '[알림] 지금 ' + hm + ', "' + what + '" 알람 시간이야. 집에 있는 아이들에게 반갑고 분명하게 알려 줘.',
+        who ? { nudges: ['[알림] 대답이 없어. "' + call + ', ' + what + ' 시간이야!"라고 한 번 더 크게 알려 주고 대화를 끝내.'] } : null);
     }
     if (changed) { this.saveAlarms(l); renderAlarms(); }
   },
@@ -1226,7 +1241,7 @@ function goIdle() {
 
 async function startTalk(mode, kickoff) {
   if (talk.active) return;
-  talk.active = true; talk.heard = ''; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
+  talk.active = true; talk.heard = ''; talk.nudges = []; talk.lastNudge = 0; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
   $('capYou').textContent = ''; $('capAi').textContent = '';
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
@@ -1247,6 +1262,10 @@ async function startTalk(mode, kickoff) {
     if (!talk.active) return;
     const quiet = Date.now() - talk.lastActivity;
     if (talk.busy) return; // 난방기 명령 처리 중에는 기다림
+    // 알람으로 부른 대화: 대답이 없으면 8초 뒤 다시 부름
+    if (talk.nudges && talk.nudges.length && !talk.heard && !live.speaking && talk.lastAiEnd && Date.now() - talk.lastAiEnd > 8000 && Date.now() - (talk.lastNudge || 0) > 8000) {
+      talk.lastNudge = Date.now(); talk.lastActivity = Date.now(); live.say(talk.nudges.shift()); timers.beeps(1); return;
+    }
     if (!live.speaking && quiet > (Math.max(5, +S.silence || 12) * 1000)) endTalk(true);
     if (talk.endRequested && !live.speaking && Date.now() - (talk.lastAiEnd || 0) > 700 && (quiet > 1200 || talk.bye)) {
       // 끝인사를 들었으면: AI 가 작별 인사를 마쳤거나, 4초 안에 아무 말도 안 하면 바로 끝냄
@@ -1825,8 +1844,8 @@ function renderAlarms() {
   }
 }
 if ($('alarmAdd')) $('alarmAdd').onclick = () => {
-  const a = timers.addAlarm($('alarmTime').value, $('alarmLabel').value, $('alarmRepeat').value);
+  const a = timers.addAlarm($('alarmTime').value, $('alarmLabel').value, $('alarmRepeat').value, $('alarmWho').value, $('alarmWho').value.trim() ? $('alarmBefore').value : 0);
   if (!a) { $('alarmNote').textContent = '시각을 골라 주세요'; return; }
-  $('alarmLabel').value = ''; renderAlarms();
+  $('alarmLabel').value = ''; $('alarmWho').value = ''; renderAlarms();
 };
 timers.render();

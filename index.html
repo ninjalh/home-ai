@@ -263,9 +263,10 @@
 
     <h3>알람</h3>
     <div class="card">
-      <div class="note">알람은 부모만 맞출 수 있어요 (부모 모드에서 말로, 또는 여기서). 시간이 되면 소리와 함께 딱지가 알려 줘요.</div>
+      <div class="note">알람은 부모만 맞출 수 있어요 (부모 모드에서 말로, 또는 여기서). 아이 이름을 넣으면 5분이나 10분 전에 딱지가 먼저 "은호야, 듣고 있어?" 하고 불러서 알려 줘요.</div>
       <div id="alarmList"></div>
-      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><input id="alarmTime" type="time" style="max-width:150px"><input id="alarmLabel" placeholder="예: 학원 갈 시간" style="flex:1;min-width:140px">
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><input id="alarmTime" type="time" style="max-width:150px"><input id="alarmWho" placeholder="아이 이름 (선택)" style="max-width:150px"><input id="alarmLabel" placeholder="예: 학원 갈 시간" style="flex:1;min-width:140px">
+        <select id="alarmBefore" style="max-width:150px"><option value="10">10분 전에 미리 부르기</option><option value="5">5분 전에 미리 부르기</option><option value="0">미리 부르지 않기</option></select>
         <select id="alarmRepeat" style="max-width:140px"><option value="weekdays">평일</option><option value="everyday">매일</option><option value="weekend">주말</option><option value="once">한 번만</option></select>
         <button class="btn" id="alarmAdd">추가</button></div>
       <div id="alarmNote" class="note"></div>
@@ -335,6 +336,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.15.0" defer></script>
+<script src="app.js?v=1.16.0" defer></script>
 </body>
 </html>
