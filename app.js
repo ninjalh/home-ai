@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.1';
+const APP_VERSION = '1.18.2';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
