@@ -2,7 +2,7 @@
 """우리집 AI 원격 알람 보내기 (부모가 밖에서 → 집 태블릿).
 
 태블릿의 공개 열쇠로 잠가서 저장소 remote/inbox.json 에 올림. 태블릿만 풀 수 있음 (비밀 값 필요 없음).
-gh CLI 로 ninjalh/home-ai 에 쓸 수 있어야 함.
+git 으로 ninjalh/home-ai main 에 push 할 수 있어야 함 (저장소 사본 안의 remote/send.py 로 실행하면 그 사본을 씀).
 
   python3 send.py set-pubkey <태블릿 설정의 공개 열쇠>
   python3 send.py alarm --time 15:00 --who 은호 --label "학원 갈 시간" [--before 10] [--repeat once|weekdays|everyday|weekend|월수금] [--date 2026-12-01]
@@ -26,20 +26,41 @@ def b64u(b): return base64.urlsafe_b64encode(b).decode().rstrip('=')
 def unb64u(t): return base64.urlsafe_b64decode(t + '=' * (-len(t) % 4))
 
 
+# 저장소 사본(git)에서 읽고 쓰고 push 함. 사본 위치: --repo 또는 이 파일이 들어 있는 저장소, 없으면 새로 받음
+ROOT = None
+
+def root():
+    global ROOT
+    if ROOT: return ROOT
+    here = os.path.dirname(os.path.abspath(__file__))
+    cand = os.path.dirname(here)
+    if not os.path.isdir(os.path.join(cand, '.git')):
+        cand = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'home-ai-remote')
+        if not os.path.isdir(os.path.join(cand, '.git')):
+            subprocess.run(['git', 'clone', '--depth', '20', f'https://github.com/{REPO}.git', cand], check=True)
+    subprocess.run(['git', '-C', cand, 'pull', '-q', '--rebase', 'origin', 'main'], check=True)
+    ROOT = cand
+    return ROOT
+
+
 def gh_get(path):
-    r = subprocess.run(['gh', 'api', f'repos/{REPO}/contents/{path}?ref=main'], capture_output=True, text=True)
-    if r.returncode != 0:
-        return None, None
-    j = json.loads(r.stdout)
-    return base64.b64decode(j['content']).decode(), j['sha']
+    f = os.path.join(root(), path)
+    if not os.path.exists(f): return None, None
+    return open(f, encoding='utf-8').read(), 'local'
 
 
 def gh_put(path, text, sha, msg):
-    body = {'message': msg, 'content': base64.b64encode(text.encode()).decode(), 'branch': 'main'}
-    if sha: body['sha'] = sha
-    r = subprocess.run(['gh', 'api', '-X', 'PUT', f'repos/{REPO}/contents/{path}', '--input', '-'], input=json.dumps(body), capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit('올리기 실패: ' + r.stderr.strip())
+    f = os.path.join(root(), path)
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    open(f, 'w', encoding='utf-8').write(text)
+    g = ['git', '-C', root()]
+    subprocess.run(g + ['add', path], check=True)
+    subprocess.run(g + ['commit', '-q', '-m', msg], check=True)
+    for i in range(4):
+        if subprocess.run(g + ['push', '-q', 'origin', 'HEAD:main']).returncode == 0: return
+        subprocess.run(g + ['pull', '-q', '--rebase', 'origin', 'main'])
+        time.sleep(2 ** i)
+    sys.exit('push 실패')
 
 
 def seal(pub_b64, payload):
