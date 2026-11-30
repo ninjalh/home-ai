@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.17.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -656,7 +656,7 @@ window.onAppBt = (id, json) => { const f = bt.waits[id]; if (!f) return; delete 
 
 /* ------------------------------------------------------------------ 음악 (앱 전용: 지니뮤직 등 태블릿의 음악 앱) */
 const music = {
-  on: () => !!(APP && APP.mediaKey),
+  on: () => false, // 사용자 요청으로 음악 기능 꺼 둠 (대화가 끝나면 노래가 저절로 나오는 문제)
   j(t) { try { return JSON.parse(t); } catch (e) { return { ok: false }; } },
   tools() {
     if (!this.on()) return [];
@@ -1317,7 +1317,7 @@ async function startTalk(mode, kickoff) {
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
   brightness(1);
   talk.musicAfter = null; talk.musicWas = false;
-  if (APP) { try { if (APP.mediaPauseIfPlaying) talk.musicWas = APP.mediaPauseIfPlaying(); } catch (e) {} await appStopWake(); await startAudio(); }
+  if (APP) { await appStopWake(); await startAudio(); }
   setMic(true); stopClap(); wake.stop();
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
