@@ -248,7 +248,7 @@
     <h3>아이 잠금</h3>
     <div class="card">
       <label class="check"><input type="checkbox" id="s_kidLock"> 딱지 화면 고정 (아이들이 홈 버튼이나 다른 앱으로 못 나가요)</label>
-      <div class="note">저장하면 태블릿이 "앱을 고정할까요?" 하고 물어요. "고정"을 눌러 주세요. 풀 때는 이 설정(부모 PIN 필요)에서 아래 버튼을 누르세요.</div>
+      <div class="note">저장하면 태블릿이 "앱을 고정할까요?" 하고 물어요. "고정"을 눌러 주세요. 풀 때는 이 설정(관리자 PIN 필요)에서 아래 버튼을 누르세요.</div>
       <div class="row" style="margin-top:8px"><button class="btn" id="lockNow">지금 잠금 풀기</button></div>
       <div id="kidLockNote" class="note"></div>
     </div>
@@ -314,7 +314,7 @@
       <label>밤 시간 화면 어둡게 (시작~끝 시각, 예: 21-7. 비우면 끔)</label>
       <input id="s_night" placeholder="21-7">
       <label class="check"><input type="checkbox" id="s_lite"> 가벼운 화면 (오래된 태블릿에서 화면이 버벅이면 켜세요: 빛 번짐·회전 효과 끔)</label>
-      <label>설정 잠금 PIN (숫자 4자리, 비우면 잠금 없음)</label>
+      <label>관리자 PIN (숫자 4~8자리, 앱에서는 꼭 필요) · 설정 열기, 부모 모드, 아이 잠금 풀기에 쓰여요</label>
       <input id="s_pin" inputmode="numeric" maxlength="8" placeholder="">
       <div class="note">설정은 대기 화면 오른쪽 아래 ⚙ 버튼을 1.5초 길게 누르면 열립니다.</div>
     </div>
@@ -352,6 +352,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.18.0" defer></script>
+<script src="app.js?v=1.18.1" defer></script>
 </body>
 </html>

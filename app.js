@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.18.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1550,7 +1550,7 @@ $('idle').addEventListener('click', () => {
   if (audio.ctx) startTalk('kid'); else show('idle');
 });
 function askParent() {
-  if (!S.pin) { startTalk('adult'); return; }
+  if (!S.pin) { if (APP) { toast('관리자 PIN 이 없어요. 설정에서 정해 주세요'); return; } startTalk('adult'); return; }
   audio.sink = null; stopClap(); wake.stop(); if (APP) APP.stopWake(); pinFor = 'parent';
   show('pin'); $('pinInput').value = ''; setTimeout(() => $('pinInput').focus(), 50);
 }
@@ -1715,6 +1715,11 @@ function openSettings(firstRun) {
   $('settings').dataset.first = firstRun ? '1' : '';
 }
 async function closeSettings() {
+  // 앱에서는 관리자 PIN 이 꼭 있어야 함 (아이들이 설정·부모 모드·잠금 풀기를 못 하게)
+  if (APP && !/^\d{4,8}$/.test($('s_pin').value.trim())) {
+    toast('관리자 PIN(숫자 4~8자리)을 꼭 정해 주세요. 설정, 부모 모드, 잠금 풀기에 쓰여요', 7000);
+    $('s_pin').scrollIntoView({ block: 'center' }); $('s_pin').focus(); return;
+  }
   stopTest(); if (clapTesting) $('clapTest').click();
   S = readSettings();
   if (S._placeChanged) {
