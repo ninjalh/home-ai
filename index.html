@@ -288,6 +288,18 @@
       <div id="remoteNote" class="note"></div>
     </div>
 
+    <h3>카카오톡 연결</h3>
+    <div class="card">
+      <div class="note">우리집 카카오톡 채널 챗봇으로 보낸 알람·전할 말을 받고, 알람을 알렸는지와 아이 대답을 부모 카톡 '나와의 채팅'으로 보내요. 만드는 방법은 안내서를 따라 주세요. 비우면 꺼져요.</div>
+      <label>연결 서버 주소 (Cloudflare Worker 주소)</label>
+      <input id="s_kakaoUrl" placeholder="https://home-kakao.아이디.workers.dev" autocomplete="off">
+      <label>비밀번호 (Worker의 APP_TOKEN)</label>
+      <div class="row"><input id="s_kakaoToken" type="password" autocomplete="off"><button class="btn" id="kakaoTokenShow">보기</button></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="s_kakaoReport" style="width:auto"> 알람·전할 말 소식을 카톡으로 받기</label>
+      <div class="row" style="margin-top:10px"><button class="btn" id="kakaoTest">카톡 시험 보내기</button></div>
+      <div id="kakaoNote" class="note"></div>
+    </div>
+
     <h3>기억한 메모</h3>
     <div class="card">
       <div class="note">대화 중에 "기억해 둬"라고 한 내용이에요. 이 태블릿에만 저장되고, 물어볼 때만 Gemini 에 보내져요.</div>
@@ -353,6 +365,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.18.2" defer></script>
+<script src="app.js?v=1.19.0" defer></script>
 </body>
 </html>
