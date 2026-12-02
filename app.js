@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.2';
+const APP_VERSION = '1.19.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -37,6 +37,7 @@ const DEFAULTS = {
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
   weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  kakaoUrl: '', kakaoToken: '', kakaoReport: true,
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -957,9 +958,10 @@ const timers = {
   ring(text, opt) {
     this.beeps(4);
     brightness(1);
+    const report = opt && opt.report;
     setTimeout(() => {
-      if (talk.active && live.ready) live.say(text);
-      else if (!talk.active) { startTalk('kid', text); talk.nudges = (opt && opt.nudges) || []; }
+      if (talk.active && live.ready) { live.say(text); if (report) kakao.notify(report + ' (이미 대화 중이라 그 자리에서 전했어요)'); }
+      else if (!talk.active) { startTalk('kid', text); talk.nudges = (opt && opt.nudges) || []; talk.report = report || ''; }
     }, 3800);
   },
   tick() {
@@ -979,8 +981,9 @@ const timers = {
       // 미리 알림: 아이 이름을 먼저 부르고, 대답하면 몇 분 뒤에 무엇을 해야 하는지 알려 줌
       if (a.before && who && this.minus(a.time, a.before) === hm && a.lastPre !== key) {
         a.lastPre = key; changed = true;
+        const rep = '⏰ ' + who + ' ' + what + ' (' + a.time + ') ' + a.before + '분 전 미리 부름';
         this.ring('[알림] ' + who + '에게 미리 알려 줄 시간이야. 먼저 "' + call + ', 듣고 있어?"라고만 부르고 대답을 기다려. 대답하면 "' + a.before + '분 뒤(' + a.time + ')에 ' + what + iya + ', 준비하자"처럼 다정하게 알려 줘. 준비물이나 옷 챙기기도 짧게 말해 줘.',
-          { nudges: ['[알림] 대답이 없어. "' + call + '~" 하고 한 번 더 불러 줘.', '[알림] 그래도 대답이 없어. "' + call + ', ' + a.before + '분 뒤에 ' + what + iya + '!"라고 크게 알려 주고 대화를 끝내.'] });
+          { nudges: ['[알림] 대답이 없어. "' + call + '~" 하고 한 번 더 불러 줘.', '[알림] 그래도 대답이 없어. "' + call + ', ' + a.before + '분 뒤에 ' + what + iya + '!"라고 크게 알려 주고 대화를 끝내.'], report: rep });
         continue;
       }
       if (a.time !== hm || a.last === key) continue;
@@ -988,7 +991,8 @@ const timers = {
       this.ring(who
         ? '[알림] 지금 ' + hm + ', ' + who + '의 "' + what + '" 시간이야. "' + call + ', 이제 ' + what + iya + '! 출발하자"처럼 분명하게 알려 줘.'
         : '[알림] 지금 ' + hm + ', "' + what + '" 알람 시간이야. 집에 있는 아이들에게 반갑고 분명하게 알려 줘.',
-        who ? { nudges: ['[알림] 대답이 없어. "' + call + ', ' + what + ' 시간이야!"라고 한 번 더 크게 알려 주고 대화를 끝내.'] } : null);
+        who ? { nudges: ['[알림] 대답이 없어. "' + call + ', ' + what + ' 시간이야!"라고 한 번 더 크게 알려 주고 대화를 끝내.'], report: '🔔 ' + hm + ' ' + who + ' ' + what + ' 알람 울림' }
+          : { report: '🔔 ' + hm + ' ' + what + ' 알람 울림' });
     }
     if (changed) { this.saveAlarms(l); renderAlarms(); }
   },
@@ -1046,11 +1050,16 @@ const remote = {
     if (c.type === 'alarm') {
       const a = timers.addAlarm(c.time, c.label, c.repeat || 'once', c.who, c.before == null ? (c.who ? 10 : 0) : c.before, c.date || (c.repeat && c.repeat !== 'once' ? '' : this.nextDate(c.time)));
       if (a) toast('부모님이 알람을 보냈어요: ' + timers.describe(a), 6000);
+      return a ? '알람 맞춤: ' + timers.describe(a) : '알람 시각이 잘못됐어요 (' + c.time + ')';
     } else if (c.type === 'cancel') {
-      const l = timers.alarms(), keep = l.filter((a) => !(c.all || (c.who && a.who === c.who) || (c.label && (a.label || '').includes(c.label)) || (c.time && a.time === c.time)));
-      timers.saveAlarms(keep);
+      // 적힌 조건(이름·내용·시각)을 모두 만족하는 알람만 지움
+      const l = timers.alarms(), hit = (a) => c.all || ((c.who || c.label || c.time) && (!c.who || (a.who || '').includes(c.who.split('·')[0])) && (!c.label || (a.label || '').includes(c.label)) && (!c.time || a.time === c.time));
+      const keep = l.filter((a) => !hit(a));
+      timers.saveAlarms(keep); renderAlarms();
+      return l.length - keep.length ? '알람 ' + (l.length - keep.length) + '개 지움' : '지울 알람을 찾지 못했어요';
     } else if (c.type === 'say' && c.text) {
-      timers.ring('[알림] 밖에 있는 부모님이 집에 있는 ' + (c.who || '아이') + '에게 전해 달라는 말이야: "' + String(c.text).slice(0, 300) + '". 다정하게 그대로 전해 줘.');
+      timers.ring('[알림] 밖에 있는 부모님이 집에 있는 ' + (c.who || '아이') + '에게 전해 달라는 말이야: "' + String(c.text).slice(0, 300) + '". 다정하게 그대로 전해 줘.',
+        { report: '💬 ' + (c.who || '아이들') + '에게 "' + String(c.text).slice(0, 40) + '" 전함' });
     }
   },
   // 한 번만 울리는 원격 알람: 그 시각이 오늘 이미 지났으면 내일
@@ -1061,6 +1070,71 @@ const remote = {
   },
 };
 setInterval(() => remote.poll(), 60000); setTimeout(() => remote.poll(), 5000);
+
+/* ------------------------------------------------------------------ 카카오톡 연결 (kakao/worker.js)
+ * ① 카톡 챗봇으로 보낸 알람·전할 말을 1분마다 가져옴  ② 알람을 알렸는지·아이 대답을 부모 카톡 '나와의 채팅'으로 보냄 */
+const kakao = {
+  KEY: 'voiceai.kakao',
+  on: () => !!(S.kakaoUrl && S.kakaoToken),
+  st() { try { return JSON.parse(localStorage.getItem(this.KEY) || '{}'); } catch (e) { return {}; } },
+  put(o) { try { localStorage.setItem(this.KEY, JSON.stringify(Object.assign(this.st(), o))); } catch (e) {} },
+  async req(path, body) {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const r = await fetch(S.kakaoUrl.trim().replace(/\/+$/, '') + path, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', 'X-Home-Token': S.kakaoToken.trim() }, body: JSON.stringify(body || {}) });
+      const j = await r.json().catch(() => null);
+      return j || { ok: false, message: '서버 응답을 읽지 못했어요 (' + r.status + ')' };
+    } catch (e) { return { ok: false, net: true, message: '연결 서버에 닿지 못했어요 (인터넷 또는 주소 확인)' }; }
+    finally { clearTimeout(to); }
+  },
+  async poll() {
+    if (!this.on()) return;
+    let st = this.st();
+    // 처음 연결할 때는 그 전 10분 안에 온 것만 받음 (예전 명령이 다시 실행되지 않게)
+    if (st.url !== S.kakaoUrl) { this.put({ url: S.kakaoUrl, since: Date.now() - 10 * 60000, seen: [], sentAlarms: '' }); st = this.st(); }
+    const alarms = timers.alarms().filter((a) => a.on).map((a) => timers.describe(a));
+    const aj = JSON.stringify(alarms);
+    const j = await this.req('/tablet/inbox', aj !== st.sentAlarms ? { alarms } : {});
+    this.put({ last: Date.now(), err: j.ok ? '' : j.message, linked: !!j.kakao });
+    if (!j.ok) return;
+    if (aj !== st.sentAlarms) this.put({ sentAlarms: aj });
+    const seen = new Set(st.seen || []); let got = 0;
+    for (const m of j.msgs || []) {
+      if (!m.id || seen.has(m.id) || m.at < (st.since || 0)) continue;
+      seen.add(m.id); got++;
+      let res = '';
+      try { res = remote.apply(m) || ''; } catch (e) { res = '처리 중 오류'; }
+      if (m.type === 'say') res = '전할 말을 지금 전하는 중이에요';
+      this.notify('✅ 딱지가 받았어요. ' + res);
+    }
+    this.put({ seen: [...seen].slice(-200), got: (this.st().got || 0) + got });
+    if (got) renderAlarms();
+    this.flush();
+  },
+  // 보낼 소식은 모아 두었다가 인터넷이 될 때 보냄
+  notify(text) {
+    if (!this.on() || S.kakaoReport === false) return;
+    const q = (this.st().queue || []).slice(-9);
+    q.push({ text: String(text).slice(0, 200), at: Date.now() });
+    this.put({ queue: q }); this.flush();
+  },
+  async flush() {
+    if (this.flushing) return; this.flushing = true;
+    try {
+      for (;;) {
+        const q = this.st().queue || []; if (!q.length) break;
+        const m = q[0];
+        if (Date.now() - m.at > 6 * 3600000) { this.put({ queue: q.slice(1) }); continue; } // 6시간 지난 소식은 버림
+        const r = await this.req('/tablet/notify', { text: m.text });
+        if (!r.ok && r.net) break;
+        if (!r.ok) this.put({ err: r.message });
+        this.put({ queue: (this.st().queue || []).slice(1) });
+      }
+    } finally { this.flushing = false; }
+  },
+};
+setInterval(() => kakao.poll(), 60000); setTimeout(() => kakao.poll(), 8000);
+
 
 /* ------------------------------------------------------------------ Gemini Live */
 function systemPrompt(mode) {
@@ -1310,7 +1384,7 @@ function goIdle() {
 
 async function startTalk(mode, kickoff) {
   if (talk.active) return;
-  talk.active = true; talk.heard = ''; talk.nudges = []; talk.lastNudge = 0; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
+  talk.active = true; talk.heard = ''; talk.nudges = []; talk.report = ''; talk.lastNudge = 0; talk.mode = mode; talk.endRequested = false; talk.bye = 0; talk.startedAt = Date.now(); talk.lastAiEnd = 0; talk.aiText = ''; talk.youText = ''; talk.busy = 0;
   $('capYou').textContent = ''; $('capAi').textContent = '';
   show('talk'); chime(true);
   setTalkState('thinking', mode === 'adult' ? '부모 모드 · 연결 중…' : '연결 중…');
@@ -1383,6 +1457,11 @@ function onLive(ev) {
 function endTalk(withChime) {
   if (!talk.active) return;
   talk.active = false; clearInterval(talk.timer); wakeLog.heard(talk.heard);
+  if (talk.report) {
+    const h = (talk.heard || '').replace(/\s+/g, ' ').trim();
+    kakao.notify(talk.report + '\n' + (h ? '대답: "' + h.slice(0, 80) + (h.length > 80 ? '…' : '') + '"' : '대답은 듣지 못했어요'));
+    talk.report = '';
+  }
   audio.sink = null; live.close(true);
   if (withChime) chime(false);
   goIdle();
@@ -1594,7 +1673,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed', 'kakaoUrl', 'kakaoToken'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -1610,6 +1689,7 @@ function fillSettings() {
   renderPhones(S.phones || []);
   renderMemos();
   renderAlarms(); renderRemote();
+  if ($('s_kakaoReport')) $('s_kakaoReport').checked = S.kakaoReport !== false; renderKakao();
   $('aboutNote').textContent = `버전 ${APP_VERSION} · 호출어 전에는 마이크 소리가 태블릿 밖으로 나가지 않습니다. 호출어가 인식된 뒤의 소리만 Gemini로 전송됩니다.`;
 }
 function readSettings() {
@@ -1620,6 +1700,7 @@ function readSettings() {
   if ($('s_kidLock')) n.kidLock = $('s_kidLock').checked;
   if ($('s_voiceMatch')) n.voiceMatch = $('s_voiceMatch').checked;
   n.lite = $('s_lite').checked;
+  if ($('s_kakaoReport')) n.kakaoReport = $('s_kakaoReport').checked;
   n.model = $('s_modelSel').value;
   if (n.model === 'custom') n.model = 'custom';
   if (!n.wakeKid) n.wakeKid = DEFAULTS.wakeKid;
@@ -1763,6 +1844,15 @@ $('recBtn').onclick = async () => {
   rec5 = []; rec5n = 0; $('recBtn').disabled = true; $('recBtn').textContent = '녹음 중… "지지야"라고 두세 번 불러 주세요';
 };
 $('diagCopy').onclick = async () => { const t = diagText(); try { await navigator.clipboard.writeText(t); toast('복사했어요. 대화창에 붙여 넣어 보내 주세요.'); } catch (e) { toast('복사하지 못했어요. 화면의 글자를 그대로 알려 주세요.'); } };
+$('kakaoTokenShow').onclick = () => { const i = $('s_kakaoToken'); i.type = i.type === 'password' ? 'text' : 'password'; $('kakaoTokenShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
+$('kakaoTest').onclick = async () => {
+  S = readSettings(); store.set(S);
+  if (!kakao.on()) { $('kakaoNote').textContent = '주소와 비밀번호를 먼저 넣어 주세요.'; return; }
+  $('kakaoNote').textContent = '보내는 중…';
+  const r = await kakao.req('/tablet/notify', { text: '🧪 딱지 시험 메시지예요. 이게 보이면 카톡 소식 받기가 잘 연결된 거예요.' });
+  await kakao.poll(); renderKakao();
+  $('kakaoNote').textContent = (r.ok ? '보냈어요! 카톡 "나와의 채팅"을 확인해 보세요. ' : '실패: ' + (r.message || '알 수 없는 오류') + ' ') + $('kakaoNote').textContent;
+};
 $('homeTokenShow').onclick = () => { const i = $('s_homeToken'); i.type = i.type === 'password' ? 'text' : 'password'; $('homeTokenShow').textContent = i.type === 'password' ? '보기' : '숨기기'; };
 $('homeTest').onclick = async () => {
   const note = $('homeNote'); note.className = 'note'; note.textContent = '확인 중…';
@@ -1925,6 +2015,13 @@ if ($('alarmAdd')) $('alarmAdd').onclick = () => {
   $('alarmLabel').value = ''; $('alarmWho').value = ''; renderAlarms();
 };
 timers.render();
+
+/* 설정: 카카오톡 연결 */
+function renderKakao() {
+  const el = $('kakaoNote'); if (!el) return;
+  const st = kakao.st();
+  el.textContent = !kakao.on() ? '꺼져 있어요.' : '마지막 확인 ' + (st.last ? new Date(st.last).toLocaleTimeString('ko-KR') : '-') + ' · 받은 것 ' + (st.got || 0) + '개 · 카톡 소식 ' + (st.linked ? '연결됨' : '카카오 로그인 전') + (st.err ? ' · ' + st.err : '');
+}
 
 /* 설정: 원격 알람 연결 */
 function renderRemote() {
