@@ -63,6 +63,8 @@ class WakeEngine(
     /** 0 음성 인식용, 1 일반 마이크, 2 일반 마이크 + 자동 소리 키움(AGC) */
     @Volatile var source = 0
     @Volatile var peak = 0f
+    /** 설정의 '마이크 소리 키우기' 배수 (모든 처리 전에 곱함) */
+    @Volatile var preGain = 1f
     // 최근 5초 원래 소리 (원인 분석용 파일 저장, 태블릿 안에만)
     private val hist = ShortArray(16000 * 5); private var histPos = 0
     @Synchronized private fun keep(b: ShortArray, n: Int) { for (i in 0 until n) { hist[histPos] = b[i]; histPos = (histPos + 1) % hist.size } }
@@ -162,7 +164,8 @@ class WakeEngine(
                     if (zeros > rate * 5) { broken = true; mic("마이크에서 소리가 안 들어옴 (다른 앱이 마이크를 쓰는 중일 수 있음)"); break }
                     val f = FloatArray(n)
                     var s = 0.0
-                    for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; s += v * v }
+                    val pg = preGain
+                    for (i in 0 until n) { val v = (buf[i] / 32768f * pg).coerceIn(-1f, 1f); f[i] = v; s += v * v }
                     val rms = sqrt(s / n).toFloat()
                     onLevel(rms); if (rms > peak) peak = rms
                     if (clapOn && !enrolling) clapFeed(f, n)

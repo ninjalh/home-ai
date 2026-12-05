@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.19.1';
+const APP_VERSION = '1.20.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  micSource: '2', appClap: true, weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  micSource: '2', appClap: true, micGain: '3', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -167,6 +167,9 @@ function finishRec5() {
   toast('녹음 파일을 저장했어요 (다운로드 폴더).');
 }
 function onMic(f32) {
+  // 설정의 '마이크 소리 키우기' (대화 중 Gemini 로 보내는 소리도 키움)
+  const mg = +S.micGain || 1;
+  if (mg > 1.01) for (let i = 0; i < f32.length; i++) { const v = f32[i] * mg; f32[i] = v > 1 ? 1 : v < -1 ? -1 : v; }
   let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i];
   audio.inLevel = audio.inLevel * 0.6 + Math.sqrt(sum / f32.length) * 0.4;
   const sink = audio.sink;
@@ -1277,7 +1280,7 @@ function refreshEnroll() {
   $('enrollNote').className = 'note'; $('enrollNote').textContent = app.ready ? '등록된 목소리 ' + n + '개' : '호출어 모델이 준비되면 등록할 수 있어요.';
 }
 const VOICE_FACTOR = { low: 1.35, mid: 1.5, high: 1.7 }; // 아이들 대화에 잘못 켜져서 한 단계씩 엄격하게 (2026-11-30)
-function appMic() { try { if (APP && APP.setMicSource) APP.setMicSource(+S.micSource || 0); if (APP && APP.setClap) APP.setClap(S.appClap !== false); } catch (e) {} }
+function appMic() { try { if (APP && APP.setMicSource) APP.setMicSource(+S.micSource || 0); if (APP && APP.setClap) APP.setClap(S.appClap !== false); if (APP && APP.setMicGain) APP.setMicGain(+S.micGain || 1); } catch (e) {} }
 function appVoiceSens() { if (APP && APP.voiceFactor && app.ready) try { APP.voiceFactor(VOICE_FACTOR[S.wakeSens] || 1.7); } catch (e) {} }
 function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
 function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
@@ -1595,7 +1598,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['micSource', 'weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['micGain', 'micSource', 'weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -1973,6 +1976,7 @@ function testPeak() {
   testPeak.t = setInterval(() => { if (!testing) { clearInterval(testPeak.t); return; } const p = APP.peakLevel(); const el = $('testPeak'); if (el && p > 0.004) el.textContent = '말소리 크기 ' + p.toFixed(3) + (p < 0.02 ? ' · 너무 작아요 (마이크 종류를 바꿔 보세요)' : p < 0.04 ? ' · 조금 작아요' : ' · 좋아요'); }, 1500);
 }
 if ($('s_micSource')) $('s_micSource').onchange = () => { S.micSource = $('s_micSource').value; if (testing) { appMic(); } };
+if ($('s_micGain')) $('s_micGain').onchange = () => { S.micGain = $('s_micGain').value; appMic(); };
 
 // 손뼉 두 번 (앱이 들음)
 window.onAppClap = () => {

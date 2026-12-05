@@ -196,6 +196,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        @JavascriptInterface fun setMicGain(g: Float) { exec.execute { engine?.preGain = g.coerceIn(1f, 10f) } }
         /** 최근 5초 동안 호출어 마이크에 들어온 소리를 다운로드 폴더에 WAV 로 저장. 성공하면 파일 이름 */
         @JavascriptInterface fun saveLastAudio(): String = try {
             val pcm = engine?.lastAudio() ?: ShortArray(0)
