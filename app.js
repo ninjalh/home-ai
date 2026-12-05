@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.2';
+const APP_VERSION = '1.18.3';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1664,8 +1664,11 @@ function diagText() {
   if (APP) {
     // 앱에서는 호출어를 앱이 직접 듣기 때문에 웹 인식기(엔진·모델 표시)는 쓰지 않음
     let lv = 0, vc = 0; try { lv = APP.level(); vc = APP.voiceCount(); } catch (e) {}
+    let mi = {}; try { mi = APP.micInfo ? JSON.parse(APP.micInfo()) : {}; } catch (e) {}
+    const micLine = APP.micInfo ? '\n마이크 권한 ' + (mi.permission ? '허용' : '꺼짐!') + ' · 호출어 듣기 ' + (mi.running ? '켜짐' : '멈춤 (설정 화면에서는 멈춰요. 테스트 시작을 누르면 켜짐)') + ' · 마이크 상태 ' + mi.state + (mi.restarts ? ' · 다시 연 횟수 ' + mi.restarts : '') : '';
     return '버전 ' + APP_VERSION + ' · 앱 ' + APP.version() + (app.ready ? ' · 호출어 준비됨' : ' · 호출어 준비 안 됨') + ' · 등록된 목소리 ' + vc + '개\n'
       + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음') + ' · 목소리 비교 ' + (S.voiceMatch === false ? '끔' : '켬' + (APP.voiceThreshold ? ' (기준 ' + (+APP.voiceThreshold()).toFixed(2) + ')' : ''))
+      + micLine
       + '\n최근 호출 (어떻게 켜졌는지 → 켜진 뒤 들은 말):\n' + (wakeLog.text(8) || '없음');
   }
   const lines = [
@@ -1957,3 +1960,6 @@ function lockNote() {
 if ($('lockNow')) $('lockNow').onclick = () => { if (APP && APP.lockStop) { APP.lockStop(); $('s_kidLock').checked = false; S.kidLock = false; store.set(S); setTimeout(lockNote, 500); toast('잠금을 풀었어요. 다시 잠그려면 체크하고 저장하세요'); } };
 // 앱을 다시 켰을 때도 잠금 유지
 setTimeout(applyLock, 3000);
+
+// 앱이 알려 주는 마이크 상태: 문제가 있으면 대기 화면 구석에 표시
+window.onAppMic = (st) => { if (current === 'idle' && !/^정상|꺼짐/.test(st)) corner('warn', st); else if (current === 'idle' && /^정상/.test(st) && app.ready) corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); };

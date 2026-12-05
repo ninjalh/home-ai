@@ -105,7 +105,12 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
 
     override fun onPause() { super.onPause(); exec.execute { engine?.stop() } }
-    override fun onResume() { super.onResume(); exec.execute { if (wantWake) engine?.start() } }
+    override fun onResume() {
+        super.onResume()
+        // 안드로이드가 오래 안 쓴 앱의 권한을 끈 경우 다시 요청
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        exec.execute { if (wantWake) engine?.start() }
+    }
     override fun onDestroy() { exec.execute { engine?.stop() }; web.destroy(); super.onDestroy() }
 
     @Deprecated("Deprecated in Java")
@@ -173,7 +178,8 @@ class MainActivity : Activity() {
                             onText = { t, f -> js("window.onAppWake && window.onAppWake(${JSONObject.quote(t)}, $f)") },
                             onLevel = { level = it },
                             onVoice = { sc -> js("window.onAppVoice && window.onAppVoice($sc)") },
-                            onEnroll = { ok, msg -> js("window.onAppEnroll && window.onAppEnroll($ok, ${JSONObject.quote(msg)}, ${vm.count})") })
+                            onEnroll = { ok, msg -> js("window.onAppEnroll && window.onAppEnroll($ok, ${JSONObject.quote(msg)}, ${vm.count})") },
+                            onMic = { st -> js("window.onAppMic && window.onAppMic(${JSONObject.quote(st)})") })
                         e.load()
                         e.hotwords = pendingHotwords
                         engine = e
@@ -189,6 +195,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("running", engine?.isRunning == true)
+            .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
         /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
         @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }
         @JavascriptInterface fun lockStop() { main.post { try { stopLockTask() } catch (e: Exception) {} } }

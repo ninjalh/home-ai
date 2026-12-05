@@ -28,7 +28,11 @@ class WakeEngine(
     private val onLevel: (Float) -> Unit,
     private val onVoice: (Float) -> Unit,
     private val onEnroll: (Boolean, String) -> Unit,
+    private val onMic: (String) -> Unit = {},
 ) {
+    @Volatile var micState = "꺼짐"; private set
+    @Volatile var micRestarts = 0; private set
+    private fun mic(st: String) { micState = st; onMic(st) }
     // 목소리 등록: 다음에 들리는 한 마디를 녹음해 저장
     @Volatile var enrolling = false
     @Volatile private var enrollStarted = 0L
@@ -76,12 +80,20 @@ class WakeEngine(
         val rec = recognizer ?: return
         running = true
         worker = thread(name = "wake") {
+          // 마이크가 멈추거나(다른 앱이 가져감, 오디오 서비스 재시작) 계속 0만 들어오면 다시 열어 봄
+          var tries = 0
+          while (running) {
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val src = if (tries % 2 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
             val ar = try {
-                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
-            } catch (e: Exception) { Log.e("wake", "AudioRecord", e); running = false; return@thread }
-            if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); running = false; return@thread }
+                AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
+            } catch (e: Exception) { Log.e("wake", "AudioRecord", e); null }
+            if (ar == null || ar.state != AudioRecord.STATE_INITIALIZED) {
+                try { ar?.release() } catch (_: Exception) {}
+                mic("마이크를 열지 못함 (권한 또는 다른 앱 사용 중) · 다시 시도 " + (++tries) + "번째")
+                Thread.sleep(3000); continue
+            }
             val stream = rec.createStream(hotwords)
             val buf = ShortArray(1600) // 0.1초
             var last = ""
@@ -93,11 +105,22 @@ class WakeEngine(
             var sinceCheck = 0; var refractoryUntil = 0L
             // 등록용
             val enr = ArrayList<FloatArray>(); var enrSpeech = false; var enrQuiet = 0
-            ar.startRecording()
+            try { ar.startRecording() } catch (e: Exception) {}
+            if (ar.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                ar.release(); stream.release()
+                mic("마이크 녹음을 시작하지 못함 · 다시 시도 " + (++tries) + "번째"); Thread.sleep(3000); continue
+            }
+            mic(if (tries == 0) "정상" else "정상 (다시 열어서 복구됨)")
+            var zeros = 0; var bad = 0; var broken = false
             try {
                 while (running) {
                     val n = ar.read(buf, 0, buf.size)
-                    if (n <= 0) continue
+                    if (n <= 0) { if (++bad >= 20) { broken = true; mic("마이크 읽기 오류 " + n); break }; Thread.sleep(50); continue }
+                    bad = 0
+                    // 완전한 0 이 5초 넘게 이어지면 마이크가 막힌 것 (안드로이드가 소리를 끊음)
+                    var allZero = true; for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
+                    zeros = if (allZero) zeros + n else 0
+                    if (zeros > rate * 5) { broken = true; mic("마이크에서 소리가 안 들어옴 (다른 앱이 마이크를 쓰는 중일 수 있음)"); break }
                     val f = FloatArray(n)
                     var s = 0.0
                     for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; s += v * v }
@@ -150,6 +173,11 @@ class WakeEngine(
                 ar.release()
                 stream.release()
             }
+            if (!broken) break
+            micRestarts++; tries++
+            Thread.sleep(1500)
+          }
+          if (!running) mic("꺼짐")
         }
     }
 
