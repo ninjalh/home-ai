@@ -179,7 +179,8 @@ class MainActivity : Activity() {
                             onLevel = { level = it },
                             onVoice = { sc -> js("window.onAppVoice && window.onAppVoice($sc)") },
                             onEnroll = { ok, msg -> js("window.onAppEnroll && window.onAppEnroll($ok, ${JSONObject.quote(msg)}, ${vm.count})") },
-                            onMic = { st -> js("window.onAppMic && window.onAppMic(${JSONObject.quote(st)})") })
+                            onMic = { st -> js("window.onAppMic && window.onAppMic(${JSONObject.quote(st)})") },
+                            onClap = { js("window.onAppClap && window.onAppClap()") })
                         e.load()
                         e.hotwords = pendingHotwords
                         engine = e
@@ -195,6 +196,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        @JavascriptInterface fun setClap(on: Boolean) { exec.execute { engine?.clapOn = on } }
         /** 마이크 종류 바꾸기 (다음 듣기부터): 0 음성 인식용, 1 일반, 2 일반+자동 키움 */
         @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 2); if (e.isRunning) { e.stop(); e.start() } } } }
         /** 마지막으로 부른 뒤 가장 큰 소리 (부르면 0 으로) */

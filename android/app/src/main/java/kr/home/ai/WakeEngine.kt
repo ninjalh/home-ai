@@ -29,7 +29,36 @@ class WakeEngine(
     private val onVoice: (Float) -> Unit,
     private val onEnroll: (Boolean, String) -> Unit,
     private val onMic: (String) -> Unit = {},
+    private val onClap: () -> Unit = {},
 ) {
+    /** 손뼉 두 번으로 부르기 */
+    @Volatile var clapOn = true
+    // 손뼉: 10ms 단위로 갑자기 커졌다가 0.15초 안에 작아지는 소리 두 번 (0.15~0.8초 간격)
+    private var cFloor = 0.002f; private var cPrev = 0f; private var cHot = 0; private var cPeakT = 0L
+    private var cFirst = 0L; private var cLastFire = -100000L; private var cT = 0L
+    private fun clapFeed(f: FloatArray, n: Int) {
+        var i = 0
+        while (i + 160 <= n) {
+            var s = 0.0; for (k in i until i + 160) s += f[k] * f[k]
+            val r = Math.sqrt(s / 160).toFloat(); cT += 10
+            val thr = maxOf(0.012f, cFloor * 10f)
+            if (cHot == 0) {
+                if (r > thr && r > cPrev * 4f) { cHot = 1; cPeakT = cT }
+            } else {
+                cHot++
+                if (r < thr * 0.35f) { // 빨리 작아짐 = 손뼉
+                    if (cHot <= 15) {
+                        val gap = cPeakT - cFirst
+                        if (cFirst > 0 && gap in 150..800 && cT - cLastFire > 2500) { cLastFire = cT; cFirst = 0; onClap() }
+                        else cFirst = cPeakT
+                    }
+                    cHot = 0
+                } else if (cHot > 25) cHot = 0 // 길게 이어지면 말소리나 음악
+            }
+            if (cHot == 0) cFloor = if (r < cFloor) cFloor * 0.9f + r * 0.1f else cFloor * 0.995f + r * 0.005f
+            cPrev = r; i += 160
+        }
+    }
     @Volatile var micState = "꺼짐"; private set
     /** 0 음성 인식용, 1 일반 마이크, 2 일반 마이크 + 자동 소리 키움(AGC) */
     @Volatile var source = 0
@@ -131,6 +160,7 @@ class WakeEngine(
                     for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; s += v * v }
                     val rms = sqrt(s / n).toFloat()
                     onLevel(rms); if (rms > peak) peak = rms
+                    if (clapOn && !enrolling) clapFeed(f, n)
                     // 원래 소리를 최근 1.5초 버퍼에 보관
                     if (n >= ringLen) { System.arraycopy(f, n - ringLen, ring, 0, ringLen); ringFill = ringLen }
                     else { System.arraycopy(ring, n, ring, 0, ringLen - n); System.arraycopy(f, 0, ring, ringLen - n, n); ringFill = minOf(ringLen, ringFill + n) }
