@@ -83,6 +83,7 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) {
             requestPermissions(missing.toTypedArray(), 1)
         }
+        try { startForegroundService(android.content.Intent(this, MicService::class.java)) } catch (_: Exception) {}
         web.loadUrl(APP_URL)
     }
 
@@ -112,7 +113,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         exec.execute { if (wantWake) { fixAudio(); engine?.start() } }
     }
-    override fun onDestroy() { exec.execute { engine?.stop() }; web.destroy(); super.onDestroy() }
+    override fun onDestroy() { try { stopService(android.content.Intent(this, MicService::class.java)) } catch (_: Exception) {}; exec.execute { engine?.stop() }; web.destroy(); super.onDestroy() }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() }
@@ -128,6 +129,12 @@ class MainActivity : Activity() {
             audioNote = was + " → 음소거 " + (if (am.isMicrophoneMute) "켜짐" else "꺼짐") + ", 모드 " + am.mode
         } catch (e: Exception) { audioNote = "확인 실패 " + e.message }
     }
+    /** 지금 마이크를 쓰는 녹음 목록: 다른 앱 수, 우리 녹음이 안드로이드에 의해 무음 처리됐는지 */
+    private fun recInfo(): String = try {
+        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val l = am.activeRecordingConfigurations
+        "녹음 " + l.size + "개" + l.joinToString("") { c -> " [소스 " + c.clientAudioSource + (if (Build.VERSION.SDK_INT >= 29 && c.isClientSilenced) " 무음처리됨" else "") + "]" }
+    } catch (e: Exception) { "확인 실패" }
     private fun js(code: String) = main.post { web.evaluateJavascript(code, null) }
     private fun status(msg: String) = js("window.onAppStatus && window.onAppStatus(${JSONObject.quote(msg)})")
 
@@ -229,7 +236,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 3); if (e.isRunning) { e.stop(); e.start() } } } }
         /** 마지막으로 부른 뒤 가장 큰 소리 (부르면 0 으로) */
         @JavascriptInterface fun peakLevel(): Float { val p = engine?.peak ?: 0f; engine?.peak = 0f; return p }
-        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("running", engine?.isRunning == true)
+        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("rec", recInfo()).put("lock", try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (_: Exception) { -1 }).put("running", engine?.isRunning == true)
             .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
         /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
         @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }
