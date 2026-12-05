@@ -109,13 +109,24 @@ class MainActivity : Activity() {
         super.onResume()
         // 안드로이드가 오래 안 쓴 앱의 권한을 끈 경우 다시 요청
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-        exec.execute { if (wantWake) engine?.start() }
+        exec.execute { if (wantWake) { fixAudio(); engine?.start() } }
     }
     override fun onDestroy() { exec.execute { engine?.stop() }; web.destroy(); super.onDestroy() }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web.canGoBack()) web.goBack() }
 
+    /** 마이크가 '음소거'로 남아 있거나 통화 모드에 걸려 있으면 풀어 줌 (대화 중 웹 마이크가 남긴 상태) */
+    @Volatile private var audioNote = ""
+    private fun fixAudio() {
+        try {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            val was = "음소거 " + (if (am.isMicrophoneMute) "켜짐" else "꺼짐") + ", 모드 " + am.mode
+            if (am.isMicrophoneMute) am.isMicrophoneMute = false
+            if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
+            audioNote = was + " → 음소거 " + (if (am.isMicrophoneMute) "켜짐" else "꺼짐") + ", 모드 " + am.mode
+        } catch (e: Exception) { audioNote = "확인 실패 " + e.message }
+    }
     private fun js(code: String) = main.post { web.evaluateJavascript(code, null) }
     private fun status(msg: String) = js("window.onAppStatus && window.onAppStatus(${JSONObject.quote(msg)})")
 
@@ -194,7 +205,7 @@ class MainActivity : Activity() {
         }
 
         /** 호출어 듣기 시작/멈춤. 대화 중에는 웹 앱이 마이크를 써야 하므로 멈춤 */
-        @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
+        @JavascriptInterface fun startWake() { exec.execute { wantWake = true; fixAudio(); engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
         @JavascriptInterface fun setMicGain(g: Float) { exec.execute { engine?.preGain = g.coerceIn(1f, 10f) } }
@@ -215,7 +226,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 3); if (e.isRunning) { e.stop(); e.start() } } } }
         /** 마지막으로 부른 뒤 가장 큰 소리 (부르면 0 으로) */
         @JavascriptInterface fun peakLevel(): Float { val p = engine?.peak ?: 0f; engine?.peak = 0f; return p }
-        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("running", engine?.isRunning == true)
+        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("running", engine?.isRunning == true)
             .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
         /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
         @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }
