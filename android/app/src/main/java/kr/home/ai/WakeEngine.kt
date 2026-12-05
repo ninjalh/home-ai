@@ -1,6 +1,7 @@
 package kr.home.ai
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -65,6 +66,42 @@ class WakeEngine(
     @Volatile var peak = 0f
     /** 설정의 '마이크 소리 키우기' 배수 (모든 처리 전에 곱함) */
     @Volatile var preGain = 1f
+    /** 태블릿의 입력 장치 목록 (앱이 넣어 줌) */
+    @Volatile var inputs: List<AudioDeviceInfo> = emptyList()
+    @Volatile var chosen = ""
+    private var pick: Pair<Int, AudioDeviceInfo?>? = null; private var pickAt = 0L
+    private val SRC = linkedMapOf(MediaRecorder.AudioSource.MIC to "일반", MediaRecorder.AudioSource.VOICE_RECOGNITION to "음성인식", MediaRecorder.AudioSource.CAMCORDER to "동영상",
+        MediaRecorder.AudioSource.VOICE_COMMUNICATION to "통화", MediaRecorder.AudioSource.UNPROCESSED to "원음")
+    private fun devName(d: AudioDeviceInfo?): String = if (d == null) "기본" else when (d.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "내장" + (if (d.address.isNullOrEmpty()) "" else "(" + d.address + ")"); AudioDeviceInfo.TYPE_WIRED_HEADSET -> "이어폰"
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB"; AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "블루투스"; AudioDeviceInfo.TYPE_TELEPHONY -> "전화"; else -> "장치" + d.type }
+    /** 0.7초 동안 들어 보고 평균 크기 */
+    @SuppressLint("MissingPermission")
+    private fun probe(src: Int, dev: AudioDeviceInfo?): Float {
+        return try {
+            val ar = AudioRecord(src, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, 32000)
+            if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); return -1f }
+            if (dev != null) ar.setPreferredDevice(dev)
+            ar.startRecording(); val b = ShortArray(1600); var s = 0.0; var c = 0
+            for (k in 0 until 7) { val n = ar.read(b, 0, b.size); if (k >= 2 && n > 0) { for (i in 0 until n) s += (b[i] / 32768.0).let { it * it }; c += n } }
+            ar.stop(); ar.release(); if (c == 0) -1f else sqrt(s / c).toFloat()
+        } catch (e: Exception) { -1f }
+    }
+    /** 가장 크게 들리는 마이크 고르기 (10분마다 다시) */
+    private fun autoPick(): Pair<Int, AudioDeviceInfo?> {
+        val now = System.currentTimeMillis()
+        pick?.let { if (now - pickAt < 600_000) return it }
+        val devs: List<AudioDeviceInfo?> = listOf<AudioDeviceInfo?>(null) + inputs.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        var best = Pair<Int, AudioDeviceInfo?>(MediaRecorder.AudioSource.MIC, null); var bv = -1f; val log = StringBuilder()
+        for ((src, nm) in SRC) for (d in devs) {
+            if (!running) return best
+            val v = probe(src, d); log.append(nm).append("/").append(devName(d)).append(" ").append("%.4f".format(v)).append("  ")
+            if (v > bv * 1.15f) { bv = v; best = Pair(src, d) }
+        }
+        Log.i("wake", "probe $log")
+        chosen = SRC[best.first] + "/" + devName(best.second) + " (" + "%.4f".format(bv) + ")  · 비교: " + log.toString().trim()
+        pick = best; pickAt = now; return best
+    }
     // 최근 5초 원래 소리 (원인 분석용 파일 저장, 태블릿 안에만)
     private val hist = ShortArray(16000 * 5); private var histPos = 0
     @Synchronized private fun keep(b: ShortArray, n: Int) { for (i in 0 until n) { hist[histPos] = b[i]; histPos = (histPos + 1) % hist.size } }
@@ -123,10 +160,14 @@ class WakeEngine(
           while (running) {
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val src = if ((source + tries) % 3 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+            var dev: AudioDeviceInfo? = null
+            val src = if (source == 3) { val p = autoPick(); dev = p.second; p.first }
+                else if ((source + tries) % 3 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+            if (source != 3) chosen = (SRC[src] ?: "?") + "/기본"
             val ar = try {
                 AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
             } catch (e: Exception) { Log.e("wake", "AudioRecord", e); null }
+            if (ar != null && dev != null) try { ar.setPreferredDevice(dev) } catch (_: Exception) {}
             if (ar == null || ar.state != AudioRecord.STATE_INITIALIZED) {
                 try { ar?.release() } catch (_: Exception) {}
                 mic("마이크를 열지 못함 (권한 또는 다른 앱 사용 중) · 다시 시도 " + (++tries) + "번째")
