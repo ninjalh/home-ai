@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.21.1';
+const APP_VERSION = '1.22.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1991,3 +1991,9 @@ if ($('saveWakeAudio')) $('saveWakeAudio').onclick = () => {
   const n = APP.saveLastAudio();
   $('saveWakeNote').textContent = n ? '다운로드 폴더에 ' + n + ' 로 저장했어요. 이 파일을 채팅에 보내 주세요.' : '저장하지 못했어요. 테스트 시작을 누르고 말한 뒤 눌러 주세요.';
 };
+
+// 스스로 업데이트: 켜질 때와 6시간마다 대기 화면에서 확인 (새 버전이면 설치 화면이 뜸, "업데이트"만 누르면 됨)
+window.onAppUpdate = (m) => { toast(m, 6000); const el = $('updNote'); if (el) el.textContent = m; };
+function autoUpdate() { if (APP && APP.checkUpdate && current === 'idle' && !talk.active) APP.checkUpdate(false); }
+setTimeout(autoUpdate, 60000); setInterval(autoUpdate, 6 * 3600 * 1000);
+if ($('updBtn')) $('updBtn').onclick = () => { if (APP && APP.checkUpdate) { $('updNote').textContent = '확인 중…'; APP.checkUpdate(true); } };

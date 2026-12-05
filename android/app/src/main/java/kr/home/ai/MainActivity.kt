@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private val bt by lazy { Bt(applicationContext) }
     private val media by lazy { Media(this) }
     private val phone by lazy { Phone(applicationContext) }
+    private val updater by lazy { Updater(this) { m -> status(m) } }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -208,6 +209,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; fixAudio(); engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 업데이트 확인: force 면 결과를 항상 알려 줌. 설치 전에 화면 고정을 풂 (설치 화면이 막히지 않게) */
+        @JavascriptInterface fun checkUpdate(force: Boolean) { thread { val r = updater.check(force) { try { stopLockTask() } catch (_: Exception) {} }; if (r.isNotEmpty()) js("window.onAppUpdate&&onAppUpdate(" + JSONObject.quote(r) + ")") } }
         @JavascriptInterface fun setMicGain(g: Float) { exec.execute { engine?.preGain = g.coerceIn(1f, 10f) } }
         /** 최근 5초 동안 호출어 마이크에 들어온 소리를 다운로드 폴더에 WAV 로 저장. 성공하면 파일 이름 */
         @JavascriptInterface fun saveLastAudio(): String = try {
