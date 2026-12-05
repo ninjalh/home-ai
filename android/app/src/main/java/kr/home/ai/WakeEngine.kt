@@ -31,6 +31,9 @@ class WakeEngine(
     private val onMic: (String) -> Unit = {},
 ) {
     @Volatile var micState = "꺼짐"; private set
+    /** 0 음성 인식용, 1 일반 마이크, 2 일반 마이크 + 자동 소리 키움(AGC) */
+    @Volatile var source = 0
+    @Volatile var peak = 0f
     @Volatile var micRestarts = 0; private set
     private fun mic(st: String) { micState = st; onMic(st) }
     // 목소리 등록: 다음에 들리는 한 마디를 녹음해 저장
@@ -85,7 +88,7 @@ class WakeEngine(
           while (running) {
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val src = if (tries % 2 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+            val src = if ((source + tries) % 3 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
             val ar = try {
                 AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
             } catch (e: Exception) { Log.e("wake", "AudioRecord", e); null }
@@ -105,6 +108,8 @@ class WakeEngine(
             var sinceCheck = 0; var refractoryUntil = 0L
             // 등록용
             val enr = ArrayList<FloatArray>(); var enrSpeech = false; var enrQuiet = 0
+            var agc: android.media.audiofx.AutomaticGainControl? = null
+            if (source == 2) try { if (android.media.audiofx.AutomaticGainControl.isAvailable()) agc = android.media.audiofx.AutomaticGainControl.create(ar.audioSessionId)?.apply { enabled = true } } catch (_: Exception) {}
             try { ar.startRecording() } catch (e: Exception) {}
             if (ar.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 ar.release(); stream.release()
@@ -125,7 +130,7 @@ class WakeEngine(
                     var s = 0.0
                     for (i in 0 until n) { val v = buf[i] / 32768f; f[i] = v; s += v * v }
                     val rms = sqrt(s / n).toFloat()
-                    onLevel(rms)
+                    onLevel(rms); if (rms > peak) peak = rms
                     // 원래 소리를 최근 1.5초 버퍼에 보관
                     if (n >= ringLen) { System.arraycopy(f, n - ringLen, ring, 0, ringLen); ringFill = ringLen }
                     else { System.arraycopy(ring, n, ring, 0, ringLen - n); System.arraycopy(f, 0, ring, ringLen - n, n); ringFill = minOf(ringLen, ringFill + n) }
@@ -158,7 +163,7 @@ class WakeEngine(
                     }
                     // 마이크 소리가 작은 기기를 위해 말소리 크기를 보통 수준으로 키움 (최대 20배)
                     if (rms > 0.003f) speech = speech * 0.95f + rms * 0.05f
-                    val g = (0.08f / speech).coerceIn(1f, 20f)
+                    val g = (0.08f / speech).coerceIn(1f, 40f)
                     if (g > 1.05f) for (i in 0 until n) f[i] = (f[i] * g).coerceIn(-1f, 1f)
                     stream.acceptWaveform(f, rate)
                     while (rec.isReady(stream)) rec.decode(stream)
@@ -170,6 +175,7 @@ class WakeEngine(
                 }
             } finally {
                 try { ar.stop() } catch (_: Exception) {}
+                try { agc?.release() } catch (_: Exception) {}
                 ar.release()
                 stream.release()
             }

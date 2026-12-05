@@ -195,6 +195,10 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 마이크 종류 바꾸기 (다음 듣기부터): 0 음성 인식용, 1 일반, 2 일반+자동 키움 */
+        @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 2); if (e.isRunning) { e.stop(); e.start() } } } }
+        /** 마지막으로 부른 뒤 가장 큰 소리 (부르면 0 으로) */
+        @JavascriptInterface fun peakLevel(): Float { val p = engine?.peak ?: 0f; engine?.peak = 0f; return p }
         @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("running", engine?.isRunning == true)
             .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
         /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */

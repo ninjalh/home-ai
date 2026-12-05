@@ -216,6 +216,9 @@
       <label>호출어 테스트: 아래에 태블릿이 알아들은 말이 표시됩니다 (태블릿 안에서만 처리)</label>
       <div class="row"><button class="btn" id="testBtn">테스트 시작</button><div class="hear" id="testHear"></div></div>
       <div class="note">마이크 소리 크기</div><div class="bar"><i id="micBar"></i></div>
+      <div id="testPeak" class="note apponly"></div>
+      <label class="apponly">마이크 종류 (호출어를 못 알아들으면 바꿔 가며 테스트해 보세요)</label>
+      <select id="s_micSource" class="apponly"><option value="2">일반 마이크 + 자동으로 소리 키움 (추천)</option><option value="1">일반 마이크</option><option value="0">음성 인식용 마이크 (예전 방식)</option></select>
       <div class="apponly">
         <label>가족 목소리로 호출어 등록 (앱 전용)</label>
         <div class="note">가족이 각자 평소처럼 호출어를 2~3번씩 말해 등록해 두면, 그 목소리와 비슷한 소리를 듣고 바로 알아채요. 녹음은 태블릿 안에만 저장돼요.</div>
@@ -353,6 +356,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.18.3" defer></script>
+<script src="app.js?v=1.18.4" defer></script>
 </body>
 </html>

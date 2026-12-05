@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.3';
+const APP_VERSION = '1.18.4';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  micSource: '2', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -1277,6 +1277,7 @@ function refreshEnroll() {
   $('enrollNote').className = 'note'; $('enrollNote').textContent = app.ready ? '등록된 목소리 ' + n + '개' : '호출어 모델이 준비되면 등록할 수 있어요.';
 }
 const VOICE_FACTOR = { low: 1.35, mid: 1.5, high: 1.7 }; // 아이들 대화에 잘못 켜져서 한 단계씩 엄격하게 (2026-11-30)
+function appMic() { try { if (APP && APP.setMicSource) APP.setMicSource(+S.micSource || 0); } catch (e) {} }
 function appVoiceSens() { if (APP && APP.voiceFactor && app.ready) try { APP.voiceFactor(VOICE_FACTOR[S.wakeSens] || 1.7); } catch (e) {} }
 function appPrepare() { return new Promise((res, rej) => { app.readyWaiter = { res, rej }; APP.prepare(); }); }
 function appStopWake() { return new Promise((res) => { app.stopWaiters.push(res); APP.stopWake(); setTimeout(res, 2000); }); }
@@ -1293,7 +1294,7 @@ function goIdle() {
   if (APP) {
     show('idle'); audio.sink = null; closeMic(); stopClap();
     brightness(-1);
-    if (app.ready) { appHotwords(); appVoiceSens(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
+    if (app.ready) { appHotwords(); appVoiceSens(); appMic(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
     else corner('warn', '호출어 준비 중 · 화면을 눌러도 돼요');
     return;
   }
@@ -1594,7 +1595,7 @@ async function startApp() {
 }
 
 /* ------------------------------------------------------------------ 설정 화면 */
-const FIELDS = ['weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
+const FIELDS = ['micSource', 'weatherPlace', 'trigger', 'clapSens', 'wakeSens', 'wakeKid', 'wakeKidAlt', 'wakeAdult', 'wakeAdultAlt', 'aiName', 'tone', 'voice', 'kidInfo', 'extra', 'apiKey', 'modelCustom', 'silence', 'night', 'pin', 'homeUrl', 'homeToken', 'homeDevices', 'homeRenewed'];
 function fillSettings() {
   $('s_voice').innerHTML = VOICES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('s_modelSel').innerHTML = LIVE_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
@@ -1688,7 +1689,7 @@ async function toggleTest() {
     if (APP) {
       if (!app.ready) { $('testHear').textContent = '호출어 모델 준비 중…'; await appPrepare(); }
       S = readSettings(); testing = true; $('testBtn').textContent = '테스트 중지'; $('testHear').textContent = '말해 보세요…';
-      appHotwords(); APP.startWake(); return;
+      appHotwords(); appMic(); APP.startWake(); testPeak(); return;
     }
     await startAudio(); await setMic(false);
     if (!wake.model) { $('testHear').textContent = '모델 불러오는 중…'; await wake.load(); }
@@ -1963,3 +1964,10 @@ setTimeout(applyLock, 3000);
 
 // 앱이 알려 주는 마이크 상태: 문제가 있으면 대기 화면 구석에 표시
 window.onAppMic = (st) => { if (current === 'idle' && !/^정상|꺼짐/.test(st)) corner('warn', st); else if (current === 'idle' && /^정상/.test(st) && app.ready) corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); };
+
+// 테스트 중: 말할 때 가장 큰 소리를 보여 줌 (0.03 이상이면 충분)
+function testPeak() {
+  clearInterval(testPeak.t); if (!APP || !APP.peakLevel) return; APP.peakLevel();
+  testPeak.t = setInterval(() => { if (!testing) { clearInterval(testPeak.t); return; } const p = APP.peakLevel(); const el = $('testPeak'); if (el && p > 0.004) el.textContent = '말소리 크기 ' + p.toFixed(3) + (p < 0.02 ? ' · 너무 작아요 (마이크 종류를 바꿔 보세요)' : p < 0.04 ? ' · 조금 작아요' : ' · 좋아요'); }, 1500);
+}
+if ($('s_micSource')) $('s_micSource').onchange = () => { S.micSource = $('s_micSource').value; if (testing) { appMic(); } };
