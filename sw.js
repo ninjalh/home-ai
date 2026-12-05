@@ -1,5 +1,5 @@
 /* 우리집 AI 서비스 워커: 앱 파일 캐시 + 호출어 모델 제공 */
-const APP_CACHE = 'voice-ai-app-v40';
+const APP_CACHE = 'voice-ai-app-v41';
 const MODEL_CACHE = 'voice-ai-model';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'sherpa/kws-worker.js', 'sherpa/pathshim.js', 'sherpa/sherpa-onnx-asr.js', 'sherpa/sherpa-onnx-wasm-nodejs.js', 'sherpa/sherpa-onnx-wasm-nodejs.wasm'];

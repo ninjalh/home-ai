@@ -63,6 +63,10 @@ class WakeEngine(
     /** 0 음성 인식용, 1 일반 마이크, 2 일반 마이크 + 자동 소리 키움(AGC) */
     @Volatile var source = 0
     @Volatile var peak = 0f
+    // 최근 5초 원래 소리 (원인 분석용 파일 저장, 태블릿 안에만)
+    private val hist = ShortArray(16000 * 5); private var histPos = 0
+    @Synchronized private fun keep(b: ShortArray, n: Int) { for (i in 0 until n) { hist[histPos] = b[i]; histPos = (histPos + 1) % hist.size } }
+    @Synchronized fun lastAudio(): ShortArray { val o = ShortArray(hist.size); for (i in hist.indices) o[i] = hist[(histPos + i) % hist.size]; return o }
     @Volatile var micRestarts = 0; private set
     private fun mic(st: String) { micState = st; onMic(st) }
     // 목소리 등록: 다음에 들리는 한 마디를 녹음해 저장
@@ -151,6 +155,7 @@ class WakeEngine(
                     val n = ar.read(buf, 0, buf.size)
                     if (n <= 0) { if (++bad >= 20) { broken = true; mic("마이크 읽기 오류 " + n); break }; Thread.sleep(50); continue }
                     bad = 0
+                    keep(buf, n)
                     // 완전한 0 이 5초 넘게 이어지면 마이크가 막힌 것 (안드로이드가 소리를 끊음)
                     var allZero = true; for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
                     zeros = if (allZero) zeros + n else 0

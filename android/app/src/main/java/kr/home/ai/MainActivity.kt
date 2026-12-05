@@ -196,6 +196,18 @@ class MainActivity : Activity() {
         @JavascriptInterface fun startWake() { exec.execute { wantWake = true; engine?.start() } }
         @JavascriptInterface fun stopWake() { exec.execute { wantWake = false; engine?.stop(); js("window.onAppWakeStopped && window.onAppWakeStopped()") } }
         @JavascriptInterface fun level(): Float = level
+        /** 최근 5초 동안 호출어 마이크에 들어온 소리를 다운로드 폴더에 WAV 로 저장. 성공하면 파일 이름 */
+        @JavascriptInterface fun saveLastAudio(): String = try {
+            val pcm = engine?.lastAudio() ?: ShortArray(0)
+            val bb = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16)
+            bb.put("data".toByteArray()).putInt(pcm.size * 2); for (v in pcm) bb.putShort(v)
+            val name = "ddakji-" + java.text.SimpleDateFormat("MMdd-HHmmss", java.util.Locale.KOREA).format(java.util.Date()) + ".wav"
+            val cv = android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name); put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav"); put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download") }
+            val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)!!
+            contentResolver.openOutputStream(uri)!!.use { it.write(bb.array()) }
+            name
+        } catch (e: Exception) { "" }
         @JavascriptInterface fun setClap(on: Boolean) { exec.execute { engine?.clapOn = on } }
         /** 마이크 종류 바꾸기 (다음 듣기부터): 0 음성 인식용, 1 일반, 2 일반+자동 키움 */
         @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 2); if (e.isRunning) { e.stop(); e.start() } } } }

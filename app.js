@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.19.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1979,4 +1979,10 @@ window.onAppClap = () => {
   if (testing) { $('testHear').textContent = '✓ 손뼉 두 번 인식!'; chime(true); return; }
   if (current !== 'idle' || talk.active) return;
   wakeLog.add('손뼉 두 번'); startTalk('kid');
+};
+
+if ($('saveWakeAudio')) $('saveWakeAudio').onclick = () => {
+  if (!APP || !APP.saveLastAudio) return;
+  const n = APP.saveLastAudio();
+  $('saveWakeNote').textContent = n ? '다운로드 폴더에 ' + n + ' 로 저장했어요. 이 파일을 채팅에 보내 주세요.' : '저장하지 못했어요. 테스트 시작을 누르고 말한 뒤 눌러 주세요.';
 };

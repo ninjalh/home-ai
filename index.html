@@ -217,6 +217,7 @@
       <div class="row"><button class="btn" id="testBtn">테스트 시작</button><div class="hear" id="testHear"></div></div>
       <div class="note">마이크 소리 크기</div><div class="bar"><i id="micBar"></i></div>
       <div id="testPeak" class="note apponly"></div>
+      <div class="row apponly" style="margin-top:6px"><button class="btn" id="saveWakeAudio">방금 5초 소리 파일로 저장</button><div id="saveWakeNote" class="note"></div></div>
       <label class="check apponly"><input type="checkbox" id="s_appClap"> 손뼉 두 번 짝짝 치면 딱지 부르기 (호출어와 함께 써요)</label>
       <label class="apponly">마이크 종류 (호출어를 못 알아들으면 바꿔 가며 테스트해 보세요)</label>
       <select id="s_micSource" class="apponly"><option value="2">일반 마이크 + 자동으로 소리 키움 (추천)</option><option value="1">일반 마이크</option><option value="0">음성 인식용 마이크 (예전 방식)</option></select>
@@ -357,6 +358,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.19.0" defer></script>
+<script src="app.js?v=1.19.1" defer></script>
 </body>
 </html>
