@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.24.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1255,6 +1255,13 @@ window.onAppWake = (text, final) => {
   if (current !== 'idle' || talk.active) return;
   const who = wake.check(text);
   if (who) { wakeLog.add('들린 말 "' + text + '"'); startTalk(who); }
+  else if (final) heardLog.add(text);
+};
+// 호출어가 아니었던 말 (태블릿 인식기가 받아 적은 것, 앞 12자만·최근 6개, 태블릿 안에만): '딱지'를 어떻게 잘못 알아듣는지 보기 위함
+const heardLog = {
+  KEY: 'voiceai.heardlog',
+  get() { try { return JSON.parse(localStorage.getItem(this.KEY) || '[]'); } catch (e) { return []; } },
+  add(t) { const l = this.get(); const d = new Date(); l.push((d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.toTimeString().slice(0, 5) + ' "' + String(t).slice(0, 12) + '"'); try { localStorage.setItem(this.KEY, JSON.stringify(l.slice(-6))); } catch (e) {} },
 };
 // 최근 호출 기록: 어떤 소리로 켜졌고 켜진 뒤 무슨 말을 들었는지 (잘못 켜지는 원인 찾기용, 태블릿 안에만 저장)
 const wakeLog = {
@@ -1692,7 +1699,8 @@ function diagText() {
     return '버전 ' + APP_VERSION + ' · 앱 ' + APP.version() + (app.ready ? ' · 호출어 준비됨' : ' · 호출어 준비 안 됨') + ' · 등록된 목소리 ' + vc + '개\n'
       + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음') + ' · 목소리 비교 ' + (S.voiceMatch === false ? '끔' : '켬' + (APP.voiceThreshold ? ' (기준 ' + (+APP.voiceThreshold()).toFixed(2) + ')' : ''))
       + micLine
-      + '\n최근 호출 (어떻게 켜졌는지 → 켜진 뒤 들은 말):\n' + (wakeLog.text(8) || '없음');
+      + '\n최근 호출 (어떻게 켜졌는지 → 켜진 뒤 들은 말):\n' + (wakeLog.text(8) || '없음')
+      + (APP ? '\n호출어로 못 알아들은 말: ' + (heardLog.get().join(' · ') || '없음') : '');
   }
   const lines = [
     '버전 ' + APP_VERSION + (APP ? ' · 앱 ' + APP.version() + (app.ready ? ' (호출어 준비됨)' : ' (준비 안 됨)') : '') + ' · 엔진 ' + (wake.kind === 'ko' ? '정확한 모델' : wake.kind === 'vosk' ? '예전 모델(Vosk)' : '불러오지 않음') + ' · 정확한 모델 설치 표시 ' + (S.koReady ? '예' : '아니오'),
