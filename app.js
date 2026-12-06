@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.22.2';
+const APP_VERSION = '1.23.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1297,8 +1297,20 @@ function appHotwords() {
 }
 function brightness(v) { if (APP) try { APP.setBrightness(v); } catch (e) {} }
 
+// 대화 중 마이크: 앱이 호출어용으로 쓰던 마이크 소리를 그대로 받아 Gemini 로 보냄.
+// 웹 마이크(getUserMedia + 에코 제거)를 열면 안드로이드가 통화 모드에 걸려 그 뒤로 마이크가 거의 무음이 됨 (2026-12-06 확인)
+// 에코 제거가 없으므로 딱지가 말하는 동안과 끝난 직후 0.4초는 무음을 보냄 (딱지 목소리를 자기 말로 알아듣지 않게)
+function appFwd() { return !!(APP && APP.setForward); }
+window.onAppPcm = (b64) => {
+  if (audio.sink !== 'gemini' || !talk.active) return;
+  const bin = atob(b64), n = bin.length >> 1, f = new Float32Array(n);
+  const quiet = live.speaking || Date.now() - (talk.lastAiEnd || 0) < 400 || Date.now() < (audio.muteUntil || 0);
+  if (!quiet) for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; f[i] = v / 32768; }
+  onMic(f);
+};
 function goIdle() {
   if (APP) {
+    if (appFwd()) try { APP.setForward(false); } catch (e) {}
     show('idle'); audio.sink = null; closeMic(); stopClap();
     brightness(-1);
     if (app.ready) { appHotwords(); appVoiceSens(); appMic(); APP.startWake(); corner('ok', '호출어 기다리는 중 · 태블릿 안에서만 처리'); }
@@ -1325,8 +1337,9 @@ async function startTalk(mode, kickoff) {
   corner('ok', mode === 'adult' ? '부모 모드' : '아이 모드');
   brightness(1);
   talk.musicAfter = null; talk.musicWas = false;
-  if (APP) { await appStopWake(); await startAudio(); }
-  setMic(true); stopClap(); wake.stop();
+  if (APP && appFwd()) { await startAudio(); closeMic(); audio.muteUntil = Date.now() + 500; APP.setForward(true); }
+  else { if (APP) { await appStopWake(); await startAudio(); } setMic(true); }
+  stopClap(); wake.stop();
   live.pending = []; audio.sink = 'gemini'; // 호출어 이후 음성부터 전송 (연결 중에는 잠시 모아 둠)
   talk.lastActivity = Date.now();
   try {
@@ -1675,7 +1688,7 @@ function diagText() {
     // 앱에서는 호출어를 앱이 직접 듣기 때문에 웹 인식기(엔진·모델 표시)는 쓰지 않음
     let lv = 0, vc = 0; try { lv = APP.level(); vc = APP.voiceCount(); } catch (e) {}
     let mi = {}; try { mi = APP.micInfo ? JSON.parse(APP.micInfo()) : {}; } catch (e) {}
-    const micLine = APP.micInfo ? '\n마이크 권한 ' + (mi.permission ? '허용' : '꺼짐!') + ' · 호출어 듣기 ' + (mi.running ? '켜짐' : '멈춤 (설정 화면에서는 멈춰요. 테스트 시작을 누르면 켜짐)') + ' · 마이크 상태 ' + mi.state + (mi.restarts ? ' · 다시 연 횟수 ' + mi.restarts : '') + (mi.chosen ? '\n고른 마이크 ' + mi.chosen : '') + (mi.audio ? '\n오디오 상태 ' + mi.audio : '') + (mi.rec ? '\n지금 마이크 사용: ' + mi.rec + ' · 화면 고정 ' + (mi.lock > 0 ? '켜짐' : '꺼짐') : '') : '';
+    const micLine = APP.micInfo ? '\n마이크 권한 ' + (mi.permission ? '허용' : '꺼짐!') + ' · 호출어 듣기 ' + (mi.running ? '켜짐' : '멈춤 (설정 화면에서는 멈춰요. 테스트 시작을 누르면 켜짐)') + ' · 마이크 상태 ' + mi.state + (mi.restarts ? ' · 다시 연 횟수 ' + mi.restarts : '') + (mi.chosen ? '\n고른 마이크 ' + mi.chosen : '') + (mi.audio ? '\n오디오 상태 ' + mi.audio + (mi.now ? ' · 지금 ' + mi.now : '') + (mi.forward ? ' · 대화 소리 전달 중' : '') : '') + (mi.rec ? '\n지금 마이크 사용: ' + mi.rec + ' · 화면 고정 ' + (mi.lock > 0 ? '켜짐' : '꺼짐') : '') : '';
     return '버전 ' + APP_VERSION + ' · 앱 ' + APP.version() + (app.ready ? ' · 호출어 준비됨' : ' · 호출어 준비 안 됨') + ' · 등록된 목소리 ' + vc + '개\n'
       + '앱 마이크 소리 크기 ' + Number(lv).toFixed(3) + ' · 호출어 ' + [S.wakeKid, ...splitList(S.wakeKidAlt)].filter(Boolean).join('/') + ' · 부모 호출어 ' + (S.wakeAdult ? '설정됨' : '없음') + ' · 목소리 비교 ' + (S.voiceMatch === false ? '끔' : '켬' + (APP.voiceThreshold ? ' (기준 ' + (+APP.voiceThreshold()).toFixed(2) + ')' : ''))
       + micLine

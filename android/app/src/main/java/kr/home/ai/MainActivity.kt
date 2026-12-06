@@ -129,6 +129,12 @@ class MainActivity : Activity() {
             audioNote = was + " → 음소거 " + (if (am.isMicrophoneMute) "켜짐" else "꺼짐") + ", 모드 " + am.mode
         } catch (e: Exception) { audioNote = "확인 실패 " + e.message }
     }
+    /** 통화 모드(3)나 음소거에 걸려 있으면 풀고 true */
+    private fun modeStuck(): Boolean = try {
+        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        if (am.mode != android.media.AudioManager.MODE_NORMAL || am.isMicrophoneMute) { fixAudio(); true } else false
+    } catch (_: Exception) { false }
+    private fun audioNow(): String = try { val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager; "모드 " + am.mode + (if (am.isMicrophoneMute) ", 음소거" else "") } catch (_: Exception) { "?" }
     /** 지금 마이크를 쓰는 녹음 목록: 다른 앱 수, 우리 녹음이 안드로이드에 의해 무음 처리됐는지 */
     private fun recInfo(): String = try {
         val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
@@ -199,7 +205,13 @@ class MainActivity : Activity() {
                             onVoice = { sc -> js("window.onAppVoice && window.onAppVoice($sc)") },
                             onEnroll = { ok, msg -> js("window.onAppEnroll && window.onAppEnroll($ok, ${JSONObject.quote(msg)}, ${vm.count})") },
                             onMic = { st -> js("window.onAppMic && window.onAppMic(${JSONObject.quote(st)})") },
-                            onClap = { js("window.onAppClap && window.onAppClap()") })
+                            onClap = { js("window.onAppClap && window.onAppClap()") },
+                            onPcm = { pcm, n ->
+                                val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                for (i in 0 until n) bb.putShort(pcm[i])
+                                js("window.onAppPcm&&onAppPcm('" + android.util.Base64.encodeToString(bb.array(), android.util.Base64.NO_WRAP) + "')")
+                            },
+                            modeCheck = { modeStuck() })
                         e.load()
                         e.hotwords = pendingHotwords
                         try { e.inputs = (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).toList() } catch (_: Exception) {}
@@ -231,12 +243,14 @@ class MainActivity : Activity() {
             contentResolver.openOutputStream(uri)!!.use { it.write(bb.array()) }
             name
         } catch (e: Exception) { "" }
+        /** 대화 중 앱 마이크 소리를 웹으로 넘기기 (웹 마이크 대신) */
+        @JavascriptInterface fun setForward(on: Boolean) { exec.execute { val e = engine ?: return@execute; e.forward = on; if (on) { wantWake = true; fixAudio(); e.start() } } }
         @JavascriptInterface fun setClap(on: Boolean) { exec.execute { engine?.clapOn = on } }
         /** 마이크 종류 바꾸기 (다음 듣기부터): 0 음성 인식용, 1 일반, 2 일반+자동 키움 */
         @JavascriptInterface fun setMicSource(n: Int) { exec.execute { engine?.let { e -> e.source = n.coerceIn(0, 3); if (e.isRunning) { e.stop(); e.start() } } } }
         /** 마지막으로 부른 뒤 가장 큰 소리 (부르면 0 으로) */
         @JavascriptInterface fun peakLevel(): Float { val p = engine?.peak ?: 0f; engine?.peak = 0f; return p }
-        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("rec", recInfo()).put("lock", try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (_: Exception) { -1 }).put("running", engine?.isRunning == true)
+        @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("now", audioNow()).put("forward", engine?.forward == true).put("rec", recInfo()).put("lock", try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (_: Exception) { -1 }).put("running", engine?.isRunning == true)
             .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
         /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
         @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }

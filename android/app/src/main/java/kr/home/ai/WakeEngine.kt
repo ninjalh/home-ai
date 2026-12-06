@@ -31,9 +31,14 @@ class WakeEngine(
     private val onEnroll: (Boolean, String) -> Unit,
     private val onMic: (String) -> Unit = {},
     private val onClap: () -> Unit = {},
+    /** 대화 중: 이 마이크 소리(16kHz PCM16)를 그대로 웹 앱으로 넘김 (웹 마이크를 쓰면 통화 모드에 걸려 소리가 죽음) */
+    private val onPcm: (ShortArray, Int) -> Unit = { _, _ -> },
+    /** 통화 모드에 걸려 있으면 풀고 true (그러면 마이크를 다시 엶) */
+    private val modeCheck: () -> Boolean = { false },
 ) {
     /** 손뼉 두 번으로 부르기 */
     @Volatile var clapOn = true
+    @Volatile var forward = false
     // 손뼉: 10ms 단위로 갑자기 커졌다가 0.15초 안에 작아지는 소리 두 번 (0.15~0.8초 간격)
     private var cFloor = 0.002f; private var cPrev = 0f; private var cHot = 0; private var cPeakT = 0L
     private var cFirst = 0L; private var cLastFire = -100000L; private var cT = 0L
@@ -90,6 +95,7 @@ class WakeEngine(
     /** 가장 크게 들리는 마이크 고르기 (10분마다 다시) */
     private fun autoPick(): Pair<Int, AudioDeviceInfo?> {
         val now = System.currentTimeMillis()
+        if (modeCheck()) pick = null // 통화 모드에서 고른 마이크는 믿을 수 없음
         pick?.let { if (now - pickAt < 600_000) return it }
         val devs: List<AudioDeviceInfo?> = listOf<AudioDeviceInfo?>(null) + inputs.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
         var best = Pair<Int, AudioDeviceInfo?>(MediaRecorder.AudioSource.MIC, null); var bv = -1f; val log = StringBuilder()
@@ -192,13 +198,25 @@ class WakeEngine(
                 mic("마이크 녹음을 시작하지 못함 · 다시 시도 " + (++tries) + "번째"); Thread.sleep(3000); continue
             }
             mic(if (tries == 0) "정상" else "정상 (다시 열어서 복구됨)")
-            var zeros = 0; var bad = 0; var broken = false
+            var zeros = 0; var bad = 0; var broken = false; var modeTick = 0; var wasFwd = false
             try {
                 while (running) {
                     val n = ar.read(buf, 0, buf.size)
                     if (n <= 0) { if (++bad >= 20) { broken = true; mic("마이크 읽기 오류 " + n); break }; Thread.sleep(50); continue }
                     bad = 0
                     keep(buf, n)
+                    // 1초마다 통화 모드 확인: 걸려 있으면 풀고 마이크를 새로 엶 (걸린 채 연 마이크는 거의 무음)
+                    if (++modeTick >= 10) { modeTick = 0; if (modeCheck()) { pick = null; broken = true; mic("통화 모드를 풀고 마이크를 다시 엶"); break } }
+                    if (forward) {
+                        // 원래 소리 그대로 (키우기는 웹 쪽에서 한 번만 곱함)
+                        val out = buf.copyOf(n)
+                        var s2 = 0.0
+                        for (i in 0 until n) { val v = buf[i] / 32768f; s2 += v * v }
+                        val r2 = sqrt(s2 / n).toFloat(); onLevel(r2); if (r2 > peak) peak = r2
+                        onPcm(out, n); wasFwd = true
+                        continue
+                    }
+                    if (wasFwd) { wasFwd = false; rec.reset(stream); last = ""; refractoryUntil = System.currentTimeMillis() + 1500 }
                     // 완전한 0 이 5초 넘게 이어지면 마이크가 막힌 것 (안드로이드가 소리를 끊음)
                     var allZero = true; for (i in 0 until n) if (buf[i].toInt() != 0) { allZero = false; break }
                     zeros = if (allZero) zeros + n else 0
@@ -260,7 +278,7 @@ class WakeEngine(
             }
             if (!broken) break
             micRestarts++; tries++
-            Thread.sleep(1500)
+            Thread.sleep(if (forward) 200 else 1500)
           }
           if (!running) mic("꺼짐")
         }
