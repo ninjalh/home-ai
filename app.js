@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.22.1';
+const APP_VERSION = '1.22.2';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  micSource: '3', appClap: true, micGain: '3', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  micSource: '3', appClap: true, micGain: '1', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -49,6 +49,7 @@ const store = {
   set(s) { try { localStorage.setItem('voiceai.settings', JSON.stringify(s)); } catch (e) { toast('설정을 저장하지 못했어요: ' + e.message); } },
 };
 let S = store.get();
+if (!S.micGain1) { S.micGain = '1'; S.micGain1 = true; try { store.set(S); } catch (e) {} } // 진짜 원인(통화 모드 고착)을 고쳐서 키우기는 1배로
 if (!S.micAutoSet) { S.micSource = '3'; S.micAutoSet = true; try { store.set(S); } catch (e) {} }
 
 /* ------------------------------------------------------------------ 화면 */
@@ -111,9 +112,11 @@ async function startAudio() {
   // 워클릿이 멈추지 않도록 무음으로 출력에 연결
   const mute = audio.ctx.createGain(); mute.gain.value = 0; audio.node.connect(mute).connect(audio.ctx.destination);
 
-  try { audio.outCtx = new AudioContext({ sampleRate: 24000 }); } catch (e) { audio.outCtx = new AudioContext(); }
+  // 출력은 태블릿 기본 주파수로 (24kHz 로 고정하면 통화/일반 모드가 바뀔 때 소리가 깨짐), 크기는 조금 낮춰 작은 스피커에서 찢어지지 않게
+  audio.outCtx = new AudioContext();
+  audio.outGain = audio.outCtx.createGain(); audio.outGain.gain.value = 0.7;
   audio.analyser = audio.outCtx.createAnalyser(); audio.analyser.fftSize = 512;
-  audio.analyser.connect(audio.outCtx.destination);
+  audio.analyser.connect(audio.outGain).connect(audio.outCtx.destination);
 }
 
 // 마이크 처리 방식 바꾸기
