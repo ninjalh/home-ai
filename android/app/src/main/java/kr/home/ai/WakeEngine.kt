@@ -167,9 +167,9 @@ class WakeEngine(
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             var dev: AudioDeviceInfo? = null
-            val src = if (source == 3) { val p = autoPick(); dev = p.second; p.first }
-                else if ((source + tries) % 3 == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
-            if (source != 3) chosen = (SRC[src] ?: "?") + "/기본"
+            // 고정: 0.307 로 잘 들렸던 '일반/기본' (자동 고르기·번갈아 열기는 조용한 방에서 엉뚱한 마이크를 골라 없앰)
+            val src = if (source == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+            chosen = (SRC[src] ?: "?") + "/기본" + (if (source == 2) " + 소리 키움" else "")
             val ar = try {
                 AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
             } catch (e: Exception) { Log.e("wake", "AudioRecord", e); null }

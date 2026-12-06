@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.23.1';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -36,7 +36,7 @@ const DEFAULTS = {
   grammar: true, aiName: '딱지', tone: '다정하고 밝은 존댓말', voice: 'Leda', kidInfo: '초등학생', extra: '',
   apiKey: '', model: 'gemini-3.1-flash-live-preview', modelCustom: '',
   silence: 12, night: '', pin: '', modelId: '', koReady: false, lite: false, wakeSens: 'mid', trigger: 'clap', clapSens: 'mid',
-  micSource: '3', appClap: true, micGain: '1', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
+  micSource: '1', appClap: true, micGain: '1', weatherPlace: '경기도 화성시 병점구', weatherLat: 37.2069, weatherLon: 127.0331, phones: [], homeUrl: '', homeToken: '', homeDevices: '보일러, 거실 히터, 주방 히터', homeRenewed: '',
 };
 
 /* ------------------------------------------------------------------ 저장 */
@@ -50,7 +50,7 @@ const store = {
 };
 let S = store.get();
 if (!S.micGain1) { S.micGain = '1'; S.micGain1 = true; try { store.set(S); } catch (e) {} } // 진짜 원인(통화 모드 고착)을 고쳐서 키우기는 1배로
-if (!S.micAutoSet) { S.micSource = '3'; S.micAutoSet = true; try { store.set(S); } catch (e) {} }
+if (!S.micFixed1) { S.micSource = '1'; S.micFixed1 = true; try { store.set(S); } catch (e) {} } // 0.307 로 잘 들렸던 일반 마이크로 고정 (2026-12-06)
 
 /* ------------------------------------------------------------------ 화면 */
 const $ = (id) => document.getElementById(id);
