@@ -222,7 +222,7 @@
       <label>마이크 소리 키우기 (호출어와 대화 모두. 테스트 중에 바꾸면 바로 적용돼요)</label>
       <select id="s_micGain"><option value="1">그대로 (1배, 기본)</option><option value="2">2배</option><option value="3">3배</option><option value="4">4배</option><option value="6">6배</option><option value="8">8배 (아주 크게)</option></select>
       <label class="apponly">마이크 종류 (호출어를 못 알아들으면 바꿔 가며 테스트해 보세요)</label>
-      <select id="s_micSource" class="apponly"><option value="1">일반 마이크 (추천)</option><option value="2">일반 마이크 + 자동으로 소리 키움</option><option value="0">음성 인식용 마이크 (예전 방식)</option></select>
+      <select id="s_micSource" class="apponly"><option value="0">음성 인식용 마이크 (잘 되던 11월 방식, 추천)</option><option value="1">일반 마이크</option><option value="2">일반 마이크 + 자동으로 소리 키움</option></select>
       <div class="apponly">
         <label>가족 목소리로 호출어 등록 (앱 전용)</label>
         <div class="note">가족이 각자 평소처럼 호출어를 2~3번씩 말해 등록해 두면, 그 목소리와 비슷한 소리를 듣고 바로 알아채요. 녹음은 태블릿 안에만 저장돼요.</div>
@@ -366,6 +366,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.23.1" defer></script>
+<script src="app.js?v=1.24.0" defer></script>
 </body>
 </html>

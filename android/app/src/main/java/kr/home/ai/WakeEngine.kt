@@ -167,8 +167,8 @@ class WakeEngine(
             val rate = 16000
             val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             var dev: AudioDeviceInfo? = null
-            // 고정: 0.307 로 잘 들렸던 '일반/기본' (자동 고르기·번갈아 열기는 조용한 방에서 엉뚱한 마이크를 골라 없앰)
-            val src = if (source == 0) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.MIC
+            // 11/30~12/1 잘 되던 방식 그대로: 음성 인식용 마이크(0, 기본). 1·2 는 일반 마이크 (자동 고르기·번갈아 열기 없음)
+            val src = if (source == 1 || source == 2) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_RECOGNITION
             chosen = (SRC[src] ?: "?") + "/기본" + (if (source == 2) " + 소리 키움" else "")
             val ar = try {
                 AudioRecord(src, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, rate))
@@ -224,7 +224,7 @@ class WakeEngine(
                     val f = FloatArray(n)
                     var s = 0.0
                     val pg = preGain
-                    for (i in 0 until n) { val v = (buf[i] / 32768f * pg).coerceIn(-1f, 1f); f[i] = v; s += v * v }
+                    for (i in 0 until n) { val v = if (pg > 1.01f) (buf[i] / 32768f * pg).coerceIn(-1f, 1f) else buf[i] / 32768f; f[i] = v; s += v * v }
                     val rms = sqrt(s / n).toFloat()
                     onLevel(rms); if (rms > peak) peak = rms
                     if (clapOn && !enrolling) clapFeed(f, n)
@@ -260,7 +260,7 @@ class WakeEngine(
                     }
                     // 마이크 소리가 작은 기기를 위해 말소리 크기를 보통 수준으로 키움 (최대 20배)
                     if (rms > 0.003f) speech = speech * 0.95f + rms * 0.05f
-                    val g = (0.08f / speech).coerceIn(1f, 40f)
+                    val g = (0.08f / speech).coerceIn(1f, 20f) // 11/30 과 같은 20배 한도
                     if (g > 1.05f) for (i in 0 until n) f[i] = (f[i] * g).coerceIn(-1f, 1f)
                     stream.acceptWaveform(f, rate)
                     while (rec.isReady(stream)) rec.decode(stream)
