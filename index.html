@@ -301,6 +301,32 @@
       <div id="remoteNote" class="note"></div>
     </div>
 
+    <h3>카카오톡 연결</h3>
+    <div class="card">
+      <div class="note">우리집 카카오톡 채널 챗봇으로 보낸 알람·전할 말을 받고, 알람을 알렸는지와 아이 대답을 부모 카톡 '나와의 채팅'으로 보내요. 만드는 방법은 안내서를 따라 주세요. 비우면 꺼져요.</div>
+      <label>연결 서버 주소 (Cloudflare Worker 주소)</label>
+      <input id="s_kakaoUrl" placeholder="https://home-kakao.아이디.workers.dev" autocomplete="off">
+      <label>비밀번호 (Worker의 APP_TOKEN)</label>
+      <div class="row"><input id="s_kakaoToken" type="password" autocomplete="off"><button class="btn" id="kakaoTokenShow">보기</button></div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="s_kakaoReport" style="width:auto"> 알람·전할 말 소식을 카톡으로 받기</label>
+      <div class="row" style="margin-top:10px"><button class="btn" id="kakaoTest">카톡 시험 보내기</button></div>
+      <div id="kakaoNote" class="note"></div>
+    </div>
+
+    <h3 class="apponly">아이 귀가·외출 알림 (카카오톡)</h3>
+    <div class="card apponly">
+      <div class="note">아이 폰이 집 와이파이에 연결되면 "집에 들어왔어요", 정한 시간 동안 계속 안 보이면 "나갔어요"를 위 카카오톡 연결로 보내요. 폰은 잠들면 와이파이 신호에 잘 답하지 않아서 바로 보내지 않고 기다려요. 아이 폰 IP 주소는 아이 폰 설정 &gt; 연결 &gt; Wi-Fi &gt; 집 와이파이 톱니 아이콘에서 볼 수 있어요. 아이 폰의 'MAC 주소 유형'을 '휴대전화 MAC'으로 바꾸고, 공유기에서 그 폰에 IP를 고정해 두면 주소가 바뀌지 않아요.</div>
+      <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="s_presenceOn" style="width:auto"> 귀가·외출 알림 켜기</label>
+      <label>아이 1 이름 · 폰 IP 주소</label>
+      <div class="row"><input id="s_kid1Name" placeholder="예: 은호" autocomplete="off"><input id="s_kid1Ip" placeholder="예: 192.168.219.101" inputmode="decimal" autocomplete="off"></div>
+      <label>아이 2 이름 · 폰 IP 주소</label>
+      <div class="row"><input id="s_kid2Name" placeholder="이름" autocomplete="off"><input id="s_kid2Ip" placeholder="192.168.219.102" inputmode="decimal" autocomplete="off"></div>
+      <label>이만큼 계속 안 보이면 '나갔어요' 보내기</label>
+      <select id="s_presenceAway"><option value="5">5분</option><option value="10">10분 (추천)</option><option value="15">15분</option><option value="20">20분</option><option value="30">30분</option></select>
+      <div class="row" style="margin-top:10px"><button class="btn" id="presenceTest">지금 확인</button></div>
+      <div id="presenceNote" class="note" style="white-space:pre-wrap"></div>
+    </div>
+
     <h3>기억한 메모</h3>
     <div class="card">
       <div class="note">대화 중에 "기억해 둬"라고 한 내용이에요. 이 태블릿에만 저장되고, 물어볼 때만 Gemini 에 보내져요.</div>
@@ -366,6 +392,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js" defer></script>
-<script src="app.js?v=1.24.1" defer></script>
+<script src="app.js?v=1.25.0" defer></script>
 </body>
 </html>

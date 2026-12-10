@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     @Volatile private var pendingHotwords = ""
     private val bt by lazy { Bt(applicationContext) }
     private val media by lazy { Media(this) }
+    private val presence by lazy { Presence(applicationContext) }
     private val phone by lazy { Phone(applicationContext) }
     private val updater by lazy { Updater(this) { m -> status(m) } }
 
@@ -265,6 +266,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun mediaPauseIfPlaying(): Boolean = try { media.pauseIfPlaying() } catch (e: Exception) { false }
         @JavascriptInterface fun mediaInfo(): String = try { JSONObject().put("playing", media.playing()).put("genie", media.genieInstalled()).toString() } catch (e: Exception) { "{}" }
         /** 블루투스: 페어링된 기기 목록(JSON), 연결/해제는 결과를 window.onAppBt(id, json) 으로 돌려줌 */
+        @JavascriptInterface fun presenceCheck(id: Int, ips: String) { thread { val r = try { presence.check(ips) } catch (e: Exception) { JSONObject().put("error", e.toString()) }; js("window.onAppPresence&&onAppPresence($id," + JSONObject.quote(r.toString()) + ")") } }
+
         @JavascriptInterface fun btList(): String = try { bt.list().toString() } catch (e: Exception) { "{\"ok\":false}" }
         @JavascriptInterface fun btConnect(id: Int, name: String) { thread { val r = try { bt.connect(name) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
         @JavascriptInterface fun btDisconnect(id: Int, name: String) { thread { val r = try { bt.disconnect(name) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
