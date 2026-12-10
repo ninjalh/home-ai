@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
+  # PR 에서는 빌드만 확인 (릴리스에 올리지 않음 → 태블릿 자동 업데이트에 안 잡힘)
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
@@ -75,6 +78,7 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: 결과 올리기
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -50,7 +50,8 @@ class Updater(private val act: Activity, private val onStatus: (String) -> Unit)
             c.instanceFollowRedirects = true; c.connectTimeout = 20000; c.readTimeout = 60000
             c.inputStream.use { inp -> f.outputStream().use { inp.copyTo(it) } }
             act.runOnUiThread { beforeInstall(); install(f) }
-            return "새 버전 1.0.$v 설치 화면을 띄웠어요"
+            // 기기 관리자(아이 잠금 키오스크)면 안드로이드가 확인 없이 바로 설치하고, 끝나면 딱지가 다시 켜짐
+            return if (Kiosk.isOwner(act)) "새 버전 1.0.$v 설치 중이에요. 잠시 뒤 딱지가 다시 켜져요" else "새 버전 1.0.$v 설치 화면을 띄웠어요"
         } catch (e: Exception) {
             return if (force) "업데이트 확인 실패: " + e.message else ""
         } finally { busy = false }

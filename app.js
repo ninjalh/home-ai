@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.24.1';
+const APP_VERSION = '1.26.0';
 // 태블릿 앱(APK) 안에서 열렸을 때: 호출어 듣기와 화면 밝기는 앱이 맡음
 const APP = window.HomeAIApp || null;
 const MODEL_SRC = 'https://huggingface.co/rhasspy/vosk-models/resolve/main/ko/vosk-model-small-ko-0.22.zip';
@@ -1983,12 +1983,25 @@ function applyLock() {
   if (S.kidLock && !lockOn()) APP.lockStart();
   if (!S.kidLock && lockOn()) APP.lockStop();
 }
+function kiosk() { try { return APP && APP.kioskInfo ? JSON.parse(APP.kioskInfo()) : null; } catch (e) { return null; } }
 function lockNote() {
   const el = $('kidLockNote'); if (!el) return;
+  const k = kiosk();
+  if ($('kioskOff')) $('kioskOff').style.display = k && k.owner ? '' : 'none';
   el.textContent = !APP || !APP.lockStart ? '태블릿 앱을 최신으로 업데이트하면 쓸 수 있어요.'
-    : (lockOn() ? '지금 잠겨 있어요.' : '지금 풀려 있어요.') + (S.pin ? '' : ' 부모 PIN 이 없으면 아이도 설정을 열어 잠금을 풀 수 있어요. 아래에서 PIN 을 꼭 정해 주세요.');
+    : (lockOn() ? '지금 잠겨 있어요.' : '지금 풀려 있어요.')
+      + (k && k.owner ? ' 기기 관리자로 설정돼 있어서 잠겨 있는 동안 전원 메뉴(끄기·다시 시작)도 숨겨지고, 재부팅해도 딱지가 다시 떠요.'
+        : (k ? ' 아직 기기 관리자가 아니라 전원 버튼으로 끄는 건 못 막아요 (PC 연결 설정 필요).' : ''))
+      + (S.pin ? '' : ' 부모 PIN 이 없으면 아이도 설정을 열어 잠금을 풀 수 있어요. 아래에서 PIN 을 꼭 정해 주세요.');
 }
 if ($('lockNow')) $('lockNow').onclick = () => { if (APP && APP.lockStop) { APP.lockStop(); $('s_kidLock').checked = false; S.kidLock = false; store.set(S); setTimeout(lockNote, 500); toast('잠금을 풀었어요. 다시 잠그려면 체크하고 저장하세요'); } };
+if ($('kioskOff')) $('kioskOff').onclick = () => {
+  if (!APP || !APP.kioskRelease) return;
+  if (!confirm('기기 관리자를 완전히 해제할까요? 잠금이 풀리고, 다시 전원 메뉴를 막으려면 PC 에 연결해 명령을 다시 넣어야 해요.')) return;
+  const ok = APP.kioskRelease();
+  $('s_kidLock').checked = false; S.kidLock = false; store.set(S); setTimeout(lockNote, 500);
+  toast(ok ? '기기 관리자를 해제했어요' : '해제하지 못했어요');
+};
 // 앱을 다시 켰을 때도 잠금 유지
 setTimeout(applyLock, 3000);
 
