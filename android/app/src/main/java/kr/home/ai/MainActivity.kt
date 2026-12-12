@@ -85,6 +85,8 @@ class MainActivity : Activity() {
         }
         try { startForegroundService(android.content.Intent(this, MicService::class.java)) } catch (_: Exception) {}
         web.loadUrl(APP_URL)
+        // 재부팅·업데이트 뒤: 아이 잠금을 켜 둔 상태였으면 바로 다시 잠금
+        main.postDelayed({ Kiosk.resume(this) }, 1500)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -252,9 +254,12 @@ class MainActivity : Activity() {
         @JavascriptInterface fun peakLevel(): Float { val p = engine?.peak ?: 0f; engine?.peak = 0f; return p }
         @JavascriptInterface fun micInfo(): String = JSONObject().put("state", engine?.micState ?: "엔진 없음").put("restarts", engine?.micRestarts ?: 0).put("chosen", engine?.chosen ?: "").put("audio", audioNote).put("now", audioNow()).put("forward", engine?.forward == true).put("rec", recInfo()).put("lock", try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (_: Exception) { -1 }).put("running", engine?.isRunning == true)
             .put("permission", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED).toString()
-        /** 아이 잠금: 화면 고정(앱 고정). 풀 때는 앱 안에서 부모 PIN 뒤에만, 또는 시스템 동작 + 태블릿 잠금 PIN */
-        @JavascriptInterface fun lockStart() { main.post { try { startLockTask() } catch (e: Exception) {} } }
-        @JavascriptInterface fun lockStop() { main.post { try { stopLockTask() } catch (e: Exception) {} } }
+        /** 아이 잠금: 화면 고정(앱 고정). 기기 관리자면 전원 메뉴까지 숨김(Kiosk.kt). 풀 때는 앱 안에서 부모 PIN 뒤에만 */
+        @JavascriptInterface fun lockStart() { main.post { Kiosk.start(this@MainActivity) } }
+        @JavascriptInterface fun lockStop() { main.post { Kiosk.stop(this@MainActivity) } }
+        @JavascriptInterface fun kioskInfo(): String = Kiosk.info(this@MainActivity)
+        /** 부모 PIN 확인 뒤 설정에서만: 기기 관리자 완전히 내려놓기 */
+        @JavascriptInterface fun kioskRelease(): Boolean = try { java.util.concurrent.FutureTask { Kiosk.release(this@MainActivity) }.also { main.post(it) }.get() } catch (e: Exception) { false }
         @JavascriptInterface fun lockState(): Int = try { (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState } catch (e: Exception) { -1 }
         /** 아이 폰 찾기: 결과는 window.onAppBt(id, json) 으로 (비동기 결과 공통 통로) */
         @JavascriptInterface fun phoneRing(id: Int, name: String, stop: Boolean) { thread { val r = try { phone.ring(name, stop) } catch (e: Exception) { JSONObject().put("ok", false).put("message", e.toString()) }; js("window.onAppBt&&onAppBt($id," + JSONObject.quote(r.toString()) + ")") } }
